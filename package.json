@@ -1,0 +1,20 @@
+{
+  "name": "project-ddp",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,magenta \"npm run dev --workspace=@ddp/api\" \"npm run dev --workspace=@ddp/web\"",
+    "dev:api": "npm run dev --workspace=@ddp/api",
+    "dev:web": "npm run dev --workspace=@ddp/web",
+    "build": "npm run build --workspace=@ddp/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "db:push": "npm run db:push --workspace=@ddp/api",
+    "db:studio": "npm run db:studio --workspace=@ddp/api"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7"
+  }
+}
