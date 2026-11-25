@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
 import { BottomAnalyticsRow } from "@/components/dashboard/BottomAnalyticsRow";
 import { HatchedBarChartCard } from "@/components/dashboard/HatchedBarChartCard";
@@ -68,6 +69,7 @@ function SparkArrowIcon() {
 }
 
 function OverviewPage() {
+  const shouldReduceMotion = useReducedMotion();
   const [mode, setMode] = useState<DashboardDataMode>("preview");
   const [semester, setSemester] = useState<SemesterKey>("gasal-2025");
 
@@ -116,13 +118,33 @@ function OverviewPage() {
           lms: lmsQuery.data,
         });
 
+  const gridContainerVariants = {
+    hidden: {},
+    visible: {
+      transition: {
+        staggerChildren: shouldReduceMotion ? 0 : 0.05,
+      },
+    },
+  };
+
+  const cardRevealVariants = {
+    hidden: shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 10 },
+    visible: {
+      opacity: 1,
+      y: 0,
+      transition: shouldReduceMotion
+        ? { duration: 0 }
+        : { duration: 0.36, ease: [0.22, 1, 0.36, 1] as const },
+    },
+  };
+
   return (
     <div className="space-y-4">
       <header className="flex flex-col justify-between gap-4 pb-1 lg:flex-row lg:items-center lg:gap-6">
         <div className="min-w-0">
-          <h1 className="text-[28px] font-medium leading-[1.12] tracking-[-0.03em] text-[var(--text)] sm:text-[32px]">
+          <h1 className="text-[28px] font-medium leading-[1.12] tracking-[-0.03em] text-[var(--text)] sm:text-[32px] xl:whitespace-nowrap">
             Ringkasan Akademik{" "}
-            <span className="font-normal text-[#9CA3AF] dark:text-[#6B7280]">
+            <span className="font-normal text-[var(--text-muted)]">
               Fasilkom UI
             </span>
           </h1>
@@ -161,34 +183,40 @@ function OverviewPage() {
           <div
             role="group"
             aria-label="Sumber data ringkasan"
-            className="inline-flex h-10 items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(17,18,20,0.03)]"
+            className="relative inline-flex h-10 items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(17,18,20,0.03)]"
           >
-            <button
-              type="button"
-              aria-pressed={mode === "preview"}
-              onClick={() => setMode("preview")}
-              className={cn(
-                "h-8 cursor-pointer rounded-full px-3.5 text-[13px] font-medium transition-[background-color,color] duration-150 motion-reduce:transition-none",
-                mode === "preview"
-                  ? "bg-[var(--surface-muted)] font-semibold text-[var(--text)]"
-                  : "text-[var(--text-muted)] hover:text-[var(--text)]"
-              )}
-            >
-              Preview
-            </button>
-            <button
-              type="button"
-              aria-pressed={mode === "local"}
-              onClick={() => setMode("local")}
-              className={cn(
-                "h-8 cursor-pointer rounded-full px-3.5 text-[13px] font-medium transition-[background-color,color] duration-150 motion-reduce:transition-none",
-                mode === "local"
-                  ? "bg-[var(--surface-muted)] font-semibold text-[var(--text)]"
-                  : "text-[var(--text-muted)] hover:text-[var(--text)]"
-              )}
-            >
-              Data Lokal
-            </button>
+            {(["preview", "local"] as const).map((optionMode) => {
+              const isActive = mode === optionMode;
+              const label = optionMode === "preview" ? "Preview" : "Data Lokal";
+              return (
+                <button
+                  key={optionMode}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => setMode(optionMode)}
+                  className={cn(
+                    "relative z-10 h-8 cursor-pointer rounded-full px-3.5 text-[13px] transition-[color] duration-150 motion-reduce:transition-none",
+                    isActive
+                      ? "font-semibold text-[var(--text)]"
+                      : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                  )}
+                >
+                  {isActive ? (
+                    <motion.span
+                      layoutId="dashboard-mode-pill"
+                      transition={
+                        shouldReduceMotion
+                          ? { duration: 0 }
+                          : { type: "spring", stiffness: 440, damping: 34 }
+                      }
+                      aria-hidden="true"
+                      className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
+                    />
+                  ) : null}
+                  {label}
+                </button>
+              );
+            })}
           </div>
 
           <Link
@@ -231,14 +259,14 @@ function OverviewPage() {
                 void assignmentsQuery.refetch();
                 void lmsQuery.refetch();
               }}
-              className="h-9 cursor-pointer rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
+              className="h-9 cursor-pointer rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--text)] transition-[background-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
             >
               Coba Lagi
             </button>
             <button
               type="button"
               onClick={() => setMode("preview")}
-              className="h-9 cursor-pointer rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] hover:opacity-90"
+              className="h-9 cursor-pointer rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity duration-150 hover:opacity-90 motion-reduce:transition-none"
             >
               Kembali ke Preview
             </button>
@@ -247,35 +275,50 @@ function OverviewPage() {
       ) : null}
 
       {!isLocalLoading ? (
-        <>
+        <motion.div
+          variants={gridContainerVariants}
+          initial="hidden"
+          animate="visible"
+          className="space-y-4"
+        >
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
             <div className="flex min-w-0 flex-col gap-4">
-              <MetricStripCard
-                metrics={snapshot.metrics}
-                progressRail={snapshot.progressRail}
-              />
+              <motion.div variants={cardRevealVariants} className="min-w-0">
+                <MetricStripCard
+                  metrics={snapshot.metrics}
+                  progressRail={snapshot.progressRail}
+                />
+              </motion.div>
 
-              <HatchedBarChartCard
-                title={snapshot.chartTitle}
-                deltaText={snapshot.chartDelta}
-                deltaTone={snapshot.chartDeltaTone}
-                series={snapshot.weeklySeries}
-                defaultSelectedIndex={snapshot.defaultSelectedWeekIndex}
-              />
+              <motion.div variants={cardRevealVariants} className="min-w-0">
+                <HatchedBarChartCard
+                  title={snapshot.chartTitle}
+                  deltaText={snapshot.chartDelta}
+                  deltaTone={snapshot.chartDeltaTone}
+                  series={snapshot.weeklySeries}
+                  defaultSelectedIndex={snapshot.defaultSelectedWeekIndex}
+                />
+              </motion.div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-1">
-              <SceleHighlightCard data={snapshot.sceleHighlight} />
-              <RadialTickDonutCard data={snapshot.radialQuality} />
+              <motion.div variants={cardRevealVariants} className="min-w-0">
+                <SceleHighlightCard data={snapshot.sceleHighlight} />
+              </motion.div>
+              <motion.div variants={cardRevealVariants} className="min-w-0">
+                <RadialTickDonutCard data={snapshot.radialQuality} />
+              </motion.div>
             </div>
           </div>
 
-          <BottomAnalyticsRow
-            coursePerformance={snapshot.coursePerformance}
-            assignmentStatus={snapshot.assignmentStatus}
-            creditComposition={snapshot.creditComposition}
-          />
-        </>
+          <motion.div variants={cardRevealVariants} className="min-w-0">
+            <BottomAnalyticsRow
+              coursePerformance={snapshot.coursePerformance}
+              assignmentStatus={snapshot.assignmentStatus}
+              creditComposition={snapshot.creditComposition}
+            />
+          </motion.div>
+        </motion.div>
       ) : null}
     </div>
   );

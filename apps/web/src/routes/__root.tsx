@@ -6,8 +6,10 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
-import { MotionConfig } from "motion/react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { SceleFlowLogo } from "@/components/brand/SceleFlowLogo";
+import { PixelDitherBackdrop } from "@/components/dashboard/PixelDitherBackdrop";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -25,7 +27,7 @@ interface NotificationItem {
   detail: string;
   time: string;
   to: NavRoute;
-  tone: "blue" | "orange" | "emerald";
+  tone: "primary" | "secondary" | "success";
   read: boolean;
 }
 
@@ -37,6 +39,17 @@ interface SearchEntry {
   to: NavRoute;
 }
 
+const NAV_PILL_SPRING = {
+  type: "spring" as const,
+  stiffness: 420,
+  damping: 34,
+};
+
+const POPOVER_TRANSITION = {
+  duration: 0.18,
+  ease: [0.22, 1, 0.36, 1] as const,
+};
+
 const PREVIEW_NOTIFICATIONS: NotificationItem[] = [
   {
     id: "notif-tp3",
@@ -44,7 +57,7 @@ const PREVIEW_NOTIFICATIONS: NotificationItem[] = [
     detail: "Dasar-Dasar Pemrograman 2 · Nilai akhir diperbarui",
     time: "12 menit lalu",
     to: "/gpa",
-    tone: "emerald",
+    tone: "success",
     read: false,
   },
   {
@@ -53,7 +66,7 @@ const PREVIEW_NOTIFICATIONS: NotificationItem[] = [
     detail: "Struktur Data & Algoritma · Kumpulkan di SCELE",
     time: "2 jam lalu",
     to: "/assignments",
-    tone: "orange",
+    tone: "secondary",
     read: false,
   },
   {
@@ -62,7 +75,7 @@ const PREVIEW_NOTIFICATIONS: NotificationItem[] = [
     detail: "Periksa status adapter mata kuliah & tugas lokal",
     time: "Hari ini",
     to: "/lms",
-    tone: "blue",
+    tone: "primary",
     read: false,
   },
 ];
@@ -177,27 +190,6 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
 ];
-
-function BrandMark() {
-  return (
-    <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[13px] bg-[var(--brand-blue)] text-white shadow-[0_6px_16px_rgba(38,137,245,0.28)]">
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        aria-hidden="true"
-        className="h-[22px] w-[22px]"
-      >
-        <circle cx="12" cy="12" r="7.2" stroke="currentColor" strokeWidth="2.8" />
-        <path
-          d="M12 4.8v3.1M12 16.1v3.1M4.8 12h3.1M16.1 12h3.1"
-          stroke="currentColor"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-        />
-      </svg>
-    </span>
-  );
-}
 
 function ThemeIcon({ darkMode }: { darkMode: boolean }) {
   if (darkMode) {
@@ -409,18 +401,17 @@ function RootLayout() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-        <header className="mx-auto w-full max-w-[1440px] px-4 pt-4 pb-2 sm:px-6 lg:px-8">
+      <div className="relative min-h-screen bg-[var(--bg)] text-[var(--text)]">
+        <PixelDitherBackdrop />
+
+        <header className="relative z-20 mx-auto w-full max-w-[1440px] px-4 pt-4 pb-2 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-4 xl:gap-7">
               <Link
                 to="/"
-                className="inline-flex shrink-0 items-center gap-2.5 rounded-full pr-1 transition-opacity duration-200 hover:opacity-90"
+                className="inline-flex shrink-0 items-center rounded-full pr-1 transition-opacity duration-200 hover:opacity-90"
               >
-                <BrandMark />
-                <span className="text-[21px] font-bold tracking-[-0.03em] text-[var(--text)]">
-                  SceleFlow
-                </span>
+                <SceleFlowLogo />
               </Link>
 
               <nav
@@ -434,18 +425,28 @@ function RootLayout() {
                       key={item.to}
                       to={item.to}
                       className={cn(
-                        "inline-flex h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-4 text-[13.5px] transition-[background-color,color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                        "relative inline-flex h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-[var(--surface)] px-4 text-[13.5px] transition-[color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
                         active
-                          ? "bg-[var(--accent)] font-semibold text-[var(--accent-fg)] shadow-[0_6px_16px_rgba(17,18,20,0.14)]"
-                          : "bg-[var(--surface)] font-medium text-[var(--text-muted)] shadow-[0_1px_2px_rgba(17,18,20,0.04)] hover:text-[var(--text)] hover:shadow-[0_4px_12px_rgba(17,18,20,0.06)]"
+                          ? "font-semibold text-[var(--accent-fg)]"
+                          : "font-medium text-[var(--text-muted)] shadow-[0_1px_2px_rgba(17,18,22,0.04)] hover:text-[var(--text)] hover:shadow-[0_4px_12px_rgba(17,18,22,0.06)]"
                       )}
                     >
-                      {item.icon(
-                        active
-                          ? "text-[var(--accent-fg)]"
-                          : "text-[var(--text-muted)]"
-                      )}
-                      <span>{item.label}</span>
+                      {active ? (
+                        <motion.span
+                          layoutId="top-nav-pill"
+                          aria-hidden="true"
+                          transition={NAV_PILL_SPRING}
+                          className="absolute inset-0 rounded-full bg-[var(--accent)] shadow-[0_6px_16px_rgba(17,18,22,0.14)]"
+                        />
+                      ) : null}
+                      <span className="relative z-10 inline-flex items-center gap-2">
+                        {item.icon(
+                          active
+                            ? "text-[var(--accent-fg)]"
+                            : "text-[var(--text-muted)]"
+                        )}
+                        <span>{item.label}</span>
+                      </span>
                     </Link>
                   );
                 })}
@@ -457,7 +458,7 @@ function RootLayout() {
                 <form
                   onSubmit={handleSearchSubmit}
                   role="search"
-                  className="flex h-[42px] w-48 items-center gap-2 rounded-full border border-transparent bg-[var(--surface)] px-3.5 shadow-[0_1px_2px_rgba(17,18,20,0.04)] transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand-blue)] xl:w-64"
+                  className="flex h-[42px] w-48 items-center gap-2 rounded-full border border-transparent bg-[var(--surface)] px-3.5 shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand-primary)] xl:w-64"
                 >
                   <svg
                     viewBox="0 0 20 20"
@@ -506,51 +507,58 @@ function RootLayout() {
                   ) : null}
                 </form>
 
-                {searchOpen ? (
-                  <div
-                    role="region"
-                    aria-label="Hasil pencarian cepat"
-                    className="card-studio absolute right-0 z-50 mt-2 w-80 border border-[var(--border)] p-2"
-                  >
-                    <div className="px-3 py-1.5 text-[13px] font-semibold text-[var(--text-muted)]">
-                      {searchQuery.trim()
-                        ? "Hasil yang cocok"
-                        : "Akses cepat matkul & tugas"}
-                    </div>
-                    {searchEntries.length === 0 ? (
-                      <p className="px-3 py-3 text-[13px] text-[var(--text-muted)]">
-                        Tidak ada matkul atau tugas untuk "{searchQuery}".
-                      </p>
-                    ) : (
-                      <ul className="space-y-1">
-                        {searchEntries.map((entry) => (
-                          <li key={entry.id}>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSearchOpen(false);
-                                void navigate({ to: entry.to });
-                              }}
-                              className="flex w-full cursor-pointer items-start justify-between gap-3 rounded-2xl px-3 py-2 text-left transition-colors duration-150 hover:bg-[var(--surface-muted)]"
-                            >
-                              <div className="min-w-0">
-                                <div className="truncate text-[13.5px] font-medium text-[var(--text)]">
-                                  {entry.title}
+                <AnimatePresence>
+                  {searchOpen ? (
+                    <motion.div
+                      key="search-popover"
+                      initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                      transition={POPOVER_TRANSITION}
+                      role="region"
+                      aria-label="Hasil pencarian cepat"
+                      className="card-studio absolute right-0 z-50 mt-2 w-80 origin-top-right border border-[var(--border)] p-2"
+                    >
+                      <div className="px-3 py-1.5 text-[13px] font-semibold text-[var(--text-muted)]">
+                        {searchQuery.trim()
+                          ? "Hasil yang cocok"
+                          : "Akses cepat matkul & tugas"}
+                      </div>
+                      {searchEntries.length === 0 ? (
+                        <p className="px-3 py-3 text-[13px] text-[var(--text-muted)]">
+                          Tidak ada matkul atau tugas untuk "{searchQuery}".
+                        </p>
+                      ) : (
+                        <ul className="space-y-1">
+                          {searchEntries.map((entry) => (
+                            <li key={entry.id}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSearchOpen(false);
+                                  void navigate({ to: entry.to });
+                                }}
+                                className="flex w-full cursor-pointer items-start justify-between gap-3 rounded-2xl px-3 py-2 text-left transition-colors duration-150 hover:bg-[var(--surface-muted)]"
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate text-[13.5px] font-medium text-[var(--text)]">
+                                    {entry.title}
+                                  </div>
+                                  <div className="truncate text-[13px] text-[var(--text-muted)]">
+                                    {entry.subtitle}
+                                  </div>
                                 </div>
-                                <div className="truncate text-[13px] text-[var(--text-muted)]">
-                                  {entry.subtitle}
-                                </div>
-                              </div>
-                              <span className="shrink-0 rounded-full bg-[var(--surface-muted)] px-2.5 py-0.5 text-[13px] font-medium text-[var(--text-muted)]">
-                                {entry.category}
-                              </span>
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                ) : null}
+                                <span className="shrink-0 rounded-full bg-[var(--surface-muted)] px-2.5 py-0.5 text-[13px] font-medium text-[var(--text-muted)]">
+                                  {entry.category}
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
               </div>
 
               <div ref={notifWrapRef} className="relative">
@@ -564,7 +572,7 @@ function RootLayout() {
                   aria-expanded={notificationsOpen}
                   aria-haspopup="dialog"
                   aria-label="Notifikasi SCELE"
-                  className="relative inline-flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(17,18,20,0.04)] transition-[background-color,color,box-shadow] duration-200 hover:shadow-[0_4px_12px_rgba(17,18,20,0.08)]"
+                  className="relative inline-flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[background-color,color,box-shadow] duration-200 hover:shadow-[0_4px_12px_rgba(17,18,22,0.08)]"
                 >
                   <svg
                     viewBox="0 0 20 20"
@@ -582,70 +590,77 @@ function RootLayout() {
                   {unreadCount > 0 ? (
                     <span
                       aria-hidden="true"
-                      className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-[var(--brand-orange)] ring-2 ring-[var(--surface)]"
+                      className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-[var(--brand-secondary)] ring-2 ring-[var(--surface)]"
                     />
                   ) : null}
                 </button>
 
-                {notificationsOpen ? (
-                  <div
-                    role="dialog"
-                    aria-label="Notifikasi SCELE"
-                    className="card-studio absolute right-0 z-50 mt-2 w-80 border border-[var(--border)] p-3 sm:w-96"
-                  >
-                    <div className="flex items-center justify-between gap-2 px-1 pb-2">
-                      <span className="text-[14px] font-semibold text-[var(--text)]">
-                        Notifikasi SCELE
-                      </span>
-                      <button
-                        type="button"
-                        onClick={markAllRead}
-                        disabled={unreadCount === 0}
-                        className="cursor-pointer rounded-full px-2.5 py-1 text-[13px] font-medium text-[var(--brand-blue)] transition-colors duration-150 hover:bg-[var(--surface-muted)] disabled:cursor-default disabled:opacity-50"
-                      >
-                        Tandai dibaca
-                      </button>
-                    </div>
+                <AnimatePresence>
+                  {notificationsOpen ? (
+                    <motion.div
+                      key="notifications-popover"
+                      initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                      transition={POPOVER_TRANSITION}
+                      role="dialog"
+                      aria-label="Notifikasi SCELE"
+                      className="card-studio absolute right-0 z-50 mt-2 w-80 origin-top-right border border-[var(--border)] p-3 sm:w-96"
+                    >
+                      <div className="flex items-center justify-between gap-2 px-1 pb-2">
+                        <span className="text-[14px] font-semibold text-[var(--text)]">
+                          Notifikasi SCELE
+                        </span>
+                        <button
+                          type="button"
+                          onClick={markAllRead}
+                          disabled={unreadCount === 0}
+                          className="cursor-pointer rounded-full px-2.5 py-1 text-[13px] font-medium text-[var(--brand-primary)] transition-colors duration-150 hover:bg-[var(--surface-muted)] disabled:cursor-default disabled:opacity-50"
+                        >
+                          Tandai dibaca
+                        </button>
+                      </div>
 
-                    <ul className="space-y-1.5">
-                      {notifications.map((item) => (
-                        <li key={item.id}>
-                          <button
-                            type="button"
-                            onClick={() => handleNotificationSelect(item)}
-                            className={cn(
-                              "flex w-full cursor-pointer items-start gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--surface-muted)]",
-                              !item.read && "bg-[var(--surface-muted)]/60"
-                            )}
-                          >
-                            <span
-                              aria-hidden="true"
+                      <ul className="space-y-1.5">
+                        {notifications.map((item) => (
+                          <li key={item.id}>
+                            <button
+                              type="button"
+                              onClick={() => handleNotificationSelect(item)}
                               className={cn(
-                                "mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full",
-                                item.tone === "emerald" &&
-                                  "bg-[var(--brand-emerald)]",
-                                item.tone === "orange" &&
-                                  "bg-[var(--brand-orange)]",
-                                item.tone === "blue" && "bg-[var(--brand-blue)]"
+                                "flex w-full cursor-pointer items-start gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--surface-muted)]",
+                                !item.read && "bg-[var(--surface-muted)]/60"
                               )}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="text-[13.5px] font-semibold text-[var(--text)]">
-                                {item.title}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  "mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full",
+                                  item.tone === "success" && "bg-[var(--success)]",
+                                  item.tone === "secondary" &&
+                                    "bg-[var(--brand-secondary)]",
+                                  item.tone === "primary" &&
+                                    "bg-[var(--brand-primary)]"
+                                )}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[13.5px] font-semibold text-[var(--text)]">
+                                  {item.title}
+                                </div>
+                                <div className="mt-0.5 text-[13px] text-[var(--text-muted)]">
+                                  {item.detail}
+                                </div>
+                                <div className="mt-1 text-[13px] text-[var(--text-muted)]">
+                                  {item.time}
+                                </div>
                               </div>
-                              <div className="mt-0.5 text-[13px] text-[var(--text-muted)]">
-                                {item.detail}
-                              </div>
-                              <div className="mt-1 text-[13px] text-[var(--text-muted)]">
-                                {item.time}
-                              </div>
-                            </div>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
               </div>
 
               <button
@@ -655,7 +670,7 @@ function RootLayout() {
                   darkMode ? "Aktifkan tema terang" : "Aktifkan tema gelap"
                 }
                 title={darkMode ? "Tema Terang" : "Tema Gelap"}
-                className="inline-flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(17,18,20,0.04)] transition-[background-color,color,box-shadow] duration-200 hover:shadow-[0_4px_12px_rgba(17,18,20,0.08)]"
+                className="inline-flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[background-color,color,box-shadow] duration-200 hover:shadow-[0_4px_12px_rgba(17,18,22,0.08)]"
               >
                 <ThemeIcon darkMode={darkMode} />
               </button>
@@ -671,68 +686,75 @@ function RootLayout() {
                   aria-expanded={profileOpen}
                   aria-haspopup="dialog"
                   aria-label="Profil mahasiswa Fasilkom UI"
-                  className="inline-flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#DCEBFF] text-[13.5px] font-bold tracking-tight text-[#1D4ED8] ring-2 ring-[var(--surface)] shadow-[0_1px_2px_rgba(17,18,20,0.06)] transition-[box-shadow,transform] duration-200 hover:shadow-[0_4px_12px_rgba(38,137,245,0.22)] dark:bg-[#1E3A5F] dark:text-[#93C5FD]"
+                  className="inline-flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--brand-aura)] text-[13.5px] font-bold tracking-tight text-[var(--brand-primary)] ring-2 ring-[var(--surface)] shadow-[0_1px_2px_rgba(15,23,42,0.06)] transition-[box-shadow,transform] duration-200 hover:shadow-[0_4px_12px_rgba(37,99,235,0.22)] dark:text-[var(--brand-tertiary)]"
                 >
                   UI
                 </button>
 
-                {profileOpen ? (
-                  <div
-                    role="dialog"
-                    aria-label="Profil mahasiswa"
-                    className="card-studio absolute right-0 z-50 mt-2 w-64 border border-[var(--border)] p-3"
-                  >
-                    <div className="px-2 py-1.5">
-                      <div className="text-[14px] font-semibold text-[var(--text)]">
-                        Mahasiswa Fasilkom UI
+                <AnimatePresence>
+                  {profileOpen ? (
+                    <motion.div
+                      key="profile-popover"
+                      initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                      transition={POPOVER_TRANSITION}
+                      role="dialog"
+                      aria-label="Profil mahasiswa"
+                      className="card-studio absolute right-0 z-50 mt-2 w-64 origin-top-right border border-[var(--border)] p-3"
+                    >
+                      <div className="px-2 py-1.5">
+                        <div className="text-[14px] font-semibold text-[var(--text)]">
+                          Mahasiswa Fasilkom UI
+                        </div>
+                        <div className="text-[13px] text-[var(--text-muted)]">
+                          Semester Gasal 2025/2026
+                        </div>
                       </div>
-                      <div className="text-[13px] text-[var(--text-muted)]">
-                        Semester Gasal 2025/2026
+                      <div className="my-2 h-px bg-[var(--border)]" />
+                      <div className="space-y-1">
+                        <Link
+                          to="/gpa"
+                          onClick={() => setProfileOpen(false)}
+                          className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13.5px] font-medium text-[var(--text)] transition-colors duration-150 hover:bg-[var(--surface-muted)]"
+                        >
+                          <span>Simulasi IPK</span>
+                          <svg
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.75"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                            className="h-3.5 w-3.5 text-[var(--text-muted)]"
+                          >
+                            <path d="M5 11L11 5M6 5h5v5" />
+                          </svg>
+                        </Link>
+                        <Link
+                          to="/lms"
+                          onClick={() => setProfileOpen(false)}
+                          className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13.5px] font-medium text-[var(--text)] transition-colors duration-150 hover:bg-[var(--surface-muted)]"
+                        >
+                          <span>Status Integrasi LMS</span>
+                          <svg
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.75"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                            className="h-3.5 w-3.5 text-[var(--text-muted)]"
+                          >
+                            <path d="M5 11L11 5M6 5h5v5" />
+                          </svg>
+                        </Link>
                       </div>
-                    </div>
-                    <div className="my-2 h-px bg-[var(--border)]" />
-                    <div className="space-y-1">
-                      <Link
-                        to="/gpa"
-                        onClick={() => setProfileOpen(false)}
-                        className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13.5px] font-medium text-[var(--text)] transition-colors duration-150 hover:bg-[var(--surface-muted)]"
-                      >
-                        <span>Simulasi IPK</span>
-                        <svg
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.75"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                          className="h-3.5 w-3.5 text-[var(--text-muted)]"
-                        >
-                          <path d="M5 11L11 5M6 5h5v5" />
-                        </svg>
-                      </Link>
-                      <Link
-                        to="/lms"
-                        onClick={() => setProfileOpen(false)}
-                        className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13.5px] font-medium text-[var(--text)] transition-colors duration-150 hover:bg-[var(--surface-muted)]"
-                      >
-                        <span>Status Integrasi LMS</span>
-                        <svg
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.75"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                          className="h-3.5 w-3.5 text-[var(--text-muted)]"
-                        >
-                          <path d="M5 11L11 5M6 5h5v5" />
-                        </svg>
-                      </Link>
-                    </div>
-                  </div>
-                ) : null}
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
               </div>
 
               <button
@@ -741,7 +763,7 @@ function RootLayout() {
                 aria-expanded={mobileMenuOpen}
                 aria-controls="mobile-nav"
                 aria-label={mobileMenuOpen ? "Tutup menu" : "Buka menu"}
-                className="inline-flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(17,18,20,0.04)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_4px_12px_rgba(17,18,20,0.08)] lg:hidden"
+                className="inline-flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_4px_12px_rgba(17,18,22,0.08)] lg:hidden"
               >
                 {mobileMenuOpen ? (
                   <svg
@@ -772,73 +794,80 @@ function RootLayout() {
             </div>
           </div>
 
-          {mobileMenuOpen ? (
-            <nav
-              id="mobile-nav"
-              aria-label="Navigasi seluler"
-              className="card-studio mt-3 border border-[var(--border)] p-3 lg:hidden"
-            >
-              <form
-                onSubmit={(event) => {
-                  handleSearchSubmit(event);
-                  setMobileMenuOpen(false);
-                }}
-                role="search"
-                className="mb-3 flex h-[42px] items-center gap-2 rounded-full bg-[var(--surface-muted)] px-3.5 sm:hidden"
+          <AnimatePresence>
+            {mobileMenuOpen ? (
+              <motion.nav
+                key="mobile-nav"
+                id="mobile-nav"
+                aria-label="Navigasi seluler"
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={POPOVER_TRANSITION}
+                className="card-studio mt-3 border border-[var(--border)] p-3 lg:hidden"
               >
-                <svg
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                  className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+                <form
+                  onSubmit={(event) => {
+                    handleSearchSubmit(event);
+                    setMobileMenuOpen(false);
+                  }}
+                  role="search"
+                  className="mb-3 flex h-[42px] items-center gap-2 rounded-full bg-[var(--surface-muted)] px-3.5 sm:hidden"
                 >
-                  <circle cx="9" cy="9" r="5.5" />
-                  <path d="M13.2 13.2L17 17" />
-                </svg>
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => handleSearchChange(e.target.value)}
-                  placeholder="Cari matkul atau tugas..."
-                  aria-label="Cari matkul atau tugas"
-                  className="w-full bg-transparent text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                />
-              </form>
+                  <svg
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                    className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+                  >
+                    <circle cx="9" cy="9" r="5.5" />
+                    <path d="M13.2 13.2L17 17" />
+                  </svg>
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => handleSearchChange(e.target.value)}
+                    placeholder="Cari matkul atau tugas..."
+                    aria-label="Cari matkul atau tugas"
+                    className="w-full bg-transparent text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                  />
+                </form>
 
-              <div className="grid gap-1.5 sm:grid-cols-2">
-                {NAV_ITEMS.map((item) => {
-                  const active = isRouteActive(item.to);
-                  return (
-                    <Link
-                      key={item.to}
-                      to={item.to}
-                      onClick={() => setMobileMenuOpen(false)}
-                      className={cn(
-                        "inline-flex h-[44px] items-center gap-2.5 rounded-full px-4 text-[14px] transition-[background-color,color] duration-200",
-                        active
-                          ? "bg-[var(--accent)] font-semibold text-[var(--accent-fg)]"
-                          : "bg-[var(--surface-muted)] font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
-                      )}
-                    >
-                      {item.icon(
-                        active
-                          ? "text-[var(--accent-fg)]"
-                          : "text-[var(--text-muted)]"
-                      )}
-                      <span>{item.label}</span>
-                    </Link>
-                  );
-                })}
-              </div>
-            </nav>
-          ) : null}
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  {NAV_ITEMS.map((item) => {
+                    const active = isRouteActive(item.to);
+                    return (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        onClick={() => setMobileMenuOpen(false)}
+                        className={cn(
+                          "inline-flex h-[44px] items-center gap-2.5 rounded-full px-4 text-[14px] transition-[background-color,color] duration-200",
+                          active
+                            ? "bg-[var(--accent)] font-semibold text-[var(--accent-fg)]"
+                            : "bg-[var(--surface-muted)] font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                        )}
+                      >
+                        {item.icon(
+                          active
+                            ? "text-[var(--accent-fg)]"
+                            : "text-[var(--text-muted)]"
+                        )}
+                        <span>{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </motion.nav>
+            ) : null}
+          </AnimatePresence>
         </header>
 
-        <div className="mx-auto flex w-full max-w-[1440px] items-start gap-5 px-4 pt-3 pb-10 sm:px-6 lg:px-8">
+        <div className="relative z-10 mx-auto flex w-full max-w-[1440px] items-start gap-5 px-4 pt-3 pb-10 sm:px-6 lg:px-8">
           <aside
             aria-label="Rail navigasi"
             className="sticky top-6 hidden min-h-[calc(100vh-120px)] max-h-[760px] w-11 shrink-0 flex-col justify-between lg:flex"
@@ -853,17 +882,27 @@ function RootLayout() {
                     aria-label={item.label}
                     title={item.label}
                     className={cn(
-                      "inline-flex h-11 w-11 items-center justify-center rounded-full transition-[background-color,color,box-shadow,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                      active
-                        ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-[0_6px_16px_rgba(17,18,20,0.16)]"
-                        : "bg-[var(--surface)] text-[var(--text-muted)] shadow-[0_1px_2px_rgba(17,18,20,0.04),0_4px_12px_rgba(17,18,20,0.03)] hover:text-[var(--text)] hover:shadow-[0_6px_16px_rgba(17,18,20,0.08)]"
-                    )}
-                  >
-                    {item.icon(
+                      "relative inline-flex h-11 w-11 items-center justify-center rounded-full bg-[var(--surface)] transition-[color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
                       active
                         ? "text-[var(--accent-fg)]"
-                        : "text-[var(--text-muted)]"
+                        : "text-[var(--text-muted)] shadow-[0_1px_2px_rgba(17,18,22,0.04),0_4px_12px_rgba(17,18,22,0.03)] hover:text-[var(--text)] hover:shadow-[0_6px_16px_rgba(17,18,22,0.08)]"
                     )}
+                  >
+                    {active ? (
+                      <motion.span
+                        layoutId="left-rail-pill"
+                        aria-hidden="true"
+                        transition={NAV_PILL_SPRING}
+                        className="absolute inset-0 rounded-full bg-[var(--accent)] shadow-[0_6px_16px_rgba(17,18,22,0.16)]"
+                      />
+                    ) : null}
+                    <span className="relative z-10 inline-flex items-center justify-center">
+                      {item.icon(
+                        active
+                          ? "text-[var(--accent-fg)]"
+                          : "text-[var(--text-muted)]"
+                      )}
+                    </span>
                   </Link>
                 );
               })}
@@ -877,7 +916,7 @@ function RootLayout() {
                   darkMode ? "Aktifkan tema terang" : "Aktifkan tema gelap"
                 }
                 title={darkMode ? "Tema Terang" : "Tema Gelap"}
-                className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text-muted)] shadow-[0_1px_2px_rgba(17,18,20,0.04),0_4px_12px_rgba(17,18,20,0.03)] transition-[background-color,color,box-shadow] duration-200 hover:text-[var(--text)] hover:shadow-[0_6px_16px_rgba(17,18,20,0.08)]"
+                className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text-muted)] shadow-[0_1px_2px_rgba(17,18,22,0.04),0_4px_12px_rgba(17,18,22,0.03)] transition-[background-color,color,box-shadow] duration-200 hover:text-[var(--text)] hover:shadow-[0_6px_16px_rgba(17,18,22,0.08)]"
               >
                 <ThemeIcon darkMode={darkMode} />
               </button>

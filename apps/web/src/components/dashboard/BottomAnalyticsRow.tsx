@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { useId } from "react";
+import { motion, useReducedMotion } from "motion/react";
+import { useEffect, useId, useRef, useState } from "react";
 import type {
   AssignmentStatusData,
   CoursePerformanceItem,
@@ -13,9 +14,52 @@ interface BottomAnalyticsRowProps {
   creditComposition: ReadonlyArray<CreditSliceItem>;
 }
 
+function useAnimatedInteger(target: number) {
+  const shouldReduceMotion = useReducedMotion();
+  const [display, setDisplay] = useState(target);
+  const prevRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const prev = prevRef.current;
+    prevRef.current = target;
+
+    if (shouldReduceMotion || prev === null || prev === target) {
+      setDisplay(target);
+      return;
+    }
+
+    const startTime = performance.now();
+    const duration = 420;
+    let frameId = 0;
+
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setDisplay(Math.round(prev + (target - prev) * eased));
+      if (progress < 1) {
+        frameId = requestAnimationFrame(step);
+      } else {
+        setDisplay(target);
+      }
+    };
+
+    frameId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frameId);
+  }, [target, shouldReduceMotion]);
+
+  return display;
+}
+
 function ArrowUpRightIcon() {
   return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+      className="transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-[1.5px] group-hover:-translate-y-[1.5px] motion-reduce:transition-none motion-reduce:group-hover:translate-x-0 motion-reduce:group-hover:translate-y-0"
+    >
       <path
         d="M4.75 11.25L11.25 4.75M11.25 4.75H6.25M11.25 4.75V9.75"
         stroke="currentColor"
@@ -59,6 +103,12 @@ function describeDonutArc(
   ].join(" ");
 }
 
+const SEMI_BANDS = [
+  { outerR: 118, midR: 102, width: 32 },
+  { outerR: 86, midR: 71, width: 30 },
+  { outerR: 56, midR: 28, width: 56 },
+] as const;
+
 export function BottomAnalyticsRow({
   coursePerformance,
   assignmentStatus,
@@ -66,16 +116,22 @@ export function BottomAnalyticsRow({
 }: BottomAnalyticsRowProps) {
   const uid = useId().replace(/:/g, "");
   const semiHatchId = `semi-hatch-${uid}`;
+  const semiClipId = `semi-clip-${uid}`;
   const sliceHatchId = `slice-hatch-${uid}`;
   const arcGlowId = `arc-glow-${uid}`;
+  const shouldReduceMotion = useReducedMotion();
 
   const top3 = coursePerformance.slice(0, 3);
-  const ringRadii = [118, 86, 56] as const;
 
   const taskRatio =
     assignmentStatus.total > 0
       ? Math.min(1, assignmentStatus.completed / assignmentStatus.total)
       : 0;
+  const taskPercent = Math.round(taskRatio * 100);
+  const animatedCompleted = useAnimatedInteger(assignmentStatus.completed);
+  const animatedTotal = useAnimatedInteger(assignmentStatus.total);
+  const animatedTaskPercent = useAnimatedInteger(taskPercent);
+
   const taskRadius = 62;
   const taskCircumference = 2 * Math.PI * taskRadius;
   const taskDashOffset = taskCircumference * (1 - taskRatio);
@@ -118,7 +174,7 @@ export function BottomAnalyticsRow({
           <Link
             to="/gpa"
             aria-label="Lihat performa mata kuliah"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-[background-color,color,transform] duration-150 hover:-translate-y-0.5 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
+            className="group inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
           >
             <ArrowUpRightIcon />
           </Link>
@@ -149,6 +205,9 @@ export function BottomAnalyticsRow({
                   strokeWidth="3"
                 />
               </pattern>
+              <clipPath id={semiClipId}>
+                <rect x="0" y="0" width="280" height="150" />
+              </clipPath>
             </defs>
 
             <path
@@ -156,40 +215,66 @@ export function BottomAnalyticsRow({
               fill={`url(#${semiHatchId})`}
             />
 
-            {top3.map((item, idx) => {
-              const r = ringRadii[idx] ?? 56;
-              const yLabel = 150 - r + 17;
-              return (
-                <g key={item.id}>
-                  <path
-                    d={`M ${140 - r} 150 A ${r} ${r} 0 0 1 ${140 + r} 150 Z`}
-                    fill={item.color}
-                  />
-                  <text
-                    x="140"
-                    y={yLabel}
-                    textAnchor="middle"
-                    className={cn(
-                      "tabular-nums text-[12px] font-semibold",
-                      idx === 2 ? "fill-white" : "fill-[#111214]"
-                    )}
-                  >
-                    {item.percent}%
-                  </text>
-                  <text
-                    x="140"
-                    y={yLabel + 13}
-                    textAnchor="middle"
-                    className={cn(
-                      "text-[11px] font-medium",
-                      idx === 2 ? "fill-white/90" : "fill-[#4B5563]"
-                    )}
-                  >
-                    {item.code}
-                  </text>
-                </g>
-              );
-            })}
+            <g clipPath={`url(#${semiClipId})`}>
+              {top3.map((item, idx) => {
+                const band = SEMI_BANDS[idx] ?? SEMI_BANDS[2];
+                const arcLength = Math.PI * band.midR;
+                const yLabel = 150 - band.outerR + 17;
+
+                return (
+                  <g key={item.id}>
+                    <motion.path
+                      d={`M ${140 - band.midR} 150 A ${band.midR} ${band.midR} 0 0 1 ${140 + band.midR} 150`}
+                      fill="none"
+                      stroke={item.color}
+                      strokeWidth={band.width}
+                      strokeDasharray={arcLength}
+                      initial={
+                        shouldReduceMotion
+                          ? false
+                          : { strokeDashoffset: arcLength }
+                      }
+                      animate={{ strokeDashoffset: 0 }}
+                      transition={
+                        shouldReduceMotion
+                          ? { duration: 0 }
+                          : {
+                              duration: 0.62,
+                              delay: idx * 0.08,
+                              ease: [0.22, 1, 0.36, 1],
+                            }
+                      }
+                    />
+                    <text
+                      x="140"
+                      y={yLabel}
+                      textAnchor="middle"
+                      className={cn(
+                        "tabular-nums text-[12px] font-semibold",
+                        idx === 2
+                          ? "fill-[var(--accent-fg)]"
+                          : "fill-[var(--text)]"
+                      )}
+                    >
+                      {item.percent}%
+                    </text>
+                    <text
+                      x="140"
+                      y={yLabel + 13}
+                      textAnchor="middle"
+                      className={cn(
+                        "text-[11px] font-medium",
+                        idx === 2
+                          ? "fill-[var(--accent-fg)]"
+                          : "fill-[var(--text)] opacity-85"
+                      )}
+                    >
+                      {item.code}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
           </svg>
         </div>
       </article>
@@ -203,7 +288,7 @@ export function BottomAnalyticsRow({
           <Link
             to="/assignments"
             aria-label="Kelola semua tugas SCELE"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-[background-color,color,transform] duration-150 hover:-translate-y-0.5 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
+            className="group inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
           >
             <ArrowUpRightIcon />
           </Link>
@@ -212,11 +297,11 @@ export function BottomAnalyticsRow({
         <div className="mt-3 flex items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 text-[14px] font-medium text-[var(--text-muted)]">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#2689F5]" />
+              <span className="h-2.5 w-2.5 rounded-full bg-[var(--brand-primary)]" />
               <span>{assignmentStatus.statusLabel}</span>
             </div>
             <div className="mt-2 tabular-nums text-[32px] font-semibold leading-none tracking-[-0.03em] text-[var(--text)]">
-              {assignmentStatus.completed}/{assignmentStatus.total}
+              {animatedCompleted}/{animatedTotal}
             </div>
             <p className="mt-2 text-[13px] text-[var(--text-muted)]">
               {assignmentStatus.caption}
@@ -232,8 +317,11 @@ export function BottomAnalyticsRow({
             >
               <defs>
                 <linearGradient id={arcGlowId} x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#6DB3FF" />
-                  <stop offset="100%" stopColor="#2689F5" />
+                  <stop
+                    offset="0%"
+                    stopColor="color-mix(in srgb, var(--brand-primary) 55%, var(--brand-aura))"
+                  />
+                  <stop offset="100%" stopColor="var(--brand-primary)" />
                 </linearGradient>
               </defs>
               <circle
@@ -244,7 +332,7 @@ export function BottomAnalyticsRow({
                 stroke="var(--surface-muted)"
                 strokeWidth="18"
               />
-              <circle
+              <motion.circle
                 cx="80"
                 cy="80"
                 r={taskRadius}
@@ -253,13 +341,22 @@ export function BottomAnalyticsRow({
                 strokeWidth="18"
                 strokeLinecap="round"
                 strokeDasharray={taskCircumference}
-                strokeDashoffset={taskDashOffset}
-                className="transition-[stroke-dashoffset] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                initial={
+                  shouldReduceMotion
+                    ? false
+                    : { strokeDashoffset: taskCircumference }
+                }
+                animate={{ strokeDashoffset: taskDashOffset }}
+                transition={
+                  shouldReduceMotion
+                    ? { duration: 0 }
+                    : { duration: 0.65, ease: [0.22, 1, 0.36, 1] }
+                }
               />
             </svg>
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <span className="tabular-nums text-[16px] font-semibold text-[var(--text)]">
-                {Math.round(taskRatio * 100)}%
+                {animatedTaskPercent}%
               </span>
             </div>
           </div>
@@ -275,7 +372,7 @@ export function BottomAnalyticsRow({
           <Link
             to="/gpa"
             aria-label="Lihat rincian komposisi SKS"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-[background-color,color,transform] duration-150 hover:-translate-y-0.5 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
+            className="group inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
           >
             <ArrowUpRightIcon />
           </Link>
@@ -295,11 +392,18 @@ export function BottomAnalyticsRow({
           </ul>
 
           <div className="relative h-[156px] w-[156px] shrink-0">
-            <svg
+            <motion.svg
               viewBox="0 0 160 160"
               className="h-full w-full"
               role="img"
               aria-label="Donut komposisi SKS berdasarkan kategori"
+              initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={
+                shouldReduceMotion
+                  ? { duration: 0 }
+                  : { duration: 0.45, ease: [0.22, 1, 0.36, 1] }
+              }
             >
               <defs>
                 <pattern
@@ -309,13 +413,18 @@ export function BottomAnalyticsRow({
                   patternUnits="userSpaceOnUse"
                   patternTransform="rotate(45)"
                 >
-                  <rect width="7" height="7" fill="#10B968" fillOpacity="0.18" />
+                  <rect
+                    width="7"
+                    height="7"
+                    fill="var(--brand-tertiary)"
+                    fillOpacity="0.22"
+                  />
                   <line
                     x1="0"
                     y1="0"
                     x2="0"
                     y2="7"
-                    stroke="#10B968"
+                    stroke="var(--brand-tertiary)"
                     strokeWidth="2.6"
                   />
                 </pattern>
@@ -359,10 +468,17 @@ export function BottomAnalyticsRow({
                   />
                 ))
               )}
-            </svg>
+            </motion.svg>
 
             {calloutSlice ? (
-              <div
+              <motion.div
+                initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={
+                  shouldReduceMotion
+                    ? { duration: 0 }
+                    : { duration: 0.3, delay: 0.18, ease: [0.22, 1, 0.36, 1] }
+                }
                 style={{
                   left: `${(calloutPos.x / 160) * 100}%`,
                   top: `${(calloutPos.y / 160) * 100}%`,
@@ -370,7 +486,7 @@ export function BottomAnalyticsRow({
                 className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 tabular-nums text-[12px] font-semibold text-[var(--text)] shadow-sm"
               >
                 {calloutSlice.percent}%
-              </div>
+              </motion.div>
             ) : null}
           </div>
         </div>

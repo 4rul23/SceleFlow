@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useId, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
+import { useEffect, useId, useRef, useState } from "react";
 import type {
   ChartMetricFilter,
   WeeklyBarPoint,
@@ -9,7 +10,7 @@ import { cn } from "@/lib/utils";
 interface HatchedBarChartCardProps {
   title: string;
   deltaText: string;
-  deltaTone: "emerald" | "orange";
+  deltaTone: "success" | "danger";
   series: ReadonlyArray<WeeklyBarPoint>;
   defaultSelectedIndex: number;
 }
@@ -24,6 +25,7 @@ function ArrowUpRightIcon() {
       viewBox="0 0 16 16"
       fill="none"
       aria-hidden="true"
+      className="transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-[1.5px] group-hover:-translate-y-[1.5px] motion-reduce:transition-none motion-reduce:group-hover:translate-x-0 motion-reduce:group-hover:translate-y-0"
     >
       <path
         d="M4.75 11.25L11.25 4.75M11.25 4.75H6.25M11.25 4.75V9.75"
@@ -58,14 +60,23 @@ export function HatchedBarChartCard({
   defaultSelectedIndex,
 }: HatchedBarChartCardProps) {
   const patternId = useId().replace(/:/g, "");
+  const shouldReduceMotion = useReducedMotion();
   const [selectedIndex, setSelectedIndex] = useState<number>(defaultSelectedIndex);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [metricFilter, setMetricFilter] = useState<ChartMetricFilter>("all");
+  const hasEnteredRef = useRef(false);
 
   useEffect(() => {
     setSelectedIndex(defaultSelectedIndex);
     setHoveredIndex(null);
   }, [defaultSelectedIndex, series]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      hasEnteredRef.current = true;
+    }, 650);
+    return () => window.clearTimeout(id);
+  }, []);
 
   const activeIndex = hoveredIndex ?? selectedIndex;
   const safeIndex = Math.min(Math.max(activeIndex, 0), Math.max(0, series.length - 1));
@@ -81,9 +92,9 @@ export function HatchedBarChartCard({
   };
 
   const activePercent = activePoint ? getBarValue(activePoint) : 0;
-  const flipTooltipLeft = safeIndex >= 8;
+  const flipTooltipLeft = safeIndex >= 7;
 
-  const svgWidth = 720;
+  const svgWidth = 820;
   const svgHeight = 264;
   const chartTop = 10;
   const chartBottom = 232;
@@ -92,7 +103,25 @@ export function HatchedBarChartCard({
   const rightPad = 8;
   const plotWidth = svgWidth - leftPad - rightPad;
   const colStep = plotWidth / Math.max(1, series.length);
-  const barWidth = Math.min(36, colStep * 0.66);
+  const barWidth = Math.min(38, colStep * 0.62);
+
+  const activeCx = leftPad + (safeIndex + 0.5) * colStep;
+  const activeBarLeft = activeCx - barWidth / 2;
+  const activeBarRight = activeCx + barWidth / 2;
+  const activeBarHeight =
+    activePercent > 0
+      ? Math.max(barWidth, (activePercent / 100) * plotHeight)
+      : 0;
+  const activeBarTop = chartBottom - activeBarHeight;
+
+  const tooltipAnchorX = flipTooltipLeft
+    ? activeBarLeft - 10
+    : activeBarRight + 10;
+  const tooltipLeftPercent = (tooltipAnchorX / svgWidth) * 100;
+  const tooltipTopPercent = Math.max(
+    4,
+    Math.min(54, (activeBarTop / svgHeight) * 100 + 4)
+  );
 
   return (
     <section
@@ -107,9 +136,9 @@ export function HatchedBarChartCard({
           <p
             className={cn(
               "mt-1 inline-flex items-center gap-1 text-[13px] font-medium",
-              deltaTone === "emerald"
-                ? "text-[var(--brand-emerald)]"
-                : "text-[var(--brand-orange)]"
+              deltaTone === "success"
+                ? "text-[var(--success)]"
+                : "text-[var(--danger)]"
             )}
           >
             <DeltaUpIcon />
@@ -120,7 +149,7 @@ export function HatchedBarChartCard({
         <div className="flex flex-wrap items-center gap-2">
           <Link
             to="/gpa"
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
+            className="group inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
           >
             <span>Lihat Nilai</span>
             <ArrowUpRightIcon />
@@ -142,7 +171,7 @@ export function HatchedBarChartCard({
         </div>
       </div>
 
-      <div className="relative mt-4 sm:mt-5">
+      <div className="mt-4 sm:mt-5">
         {activePoint ? (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3.5 py-2 text-[13px] sm:hidden">
             <span className="font-medium text-[var(--text)]">
@@ -150,13 +179,13 @@ export function HatchedBarChartCard({
             </span>
             <div className="flex items-center gap-3">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#2689F5]" />
+                <span className="h-2 w-2 rounded-full bg-[var(--brand-primary)]" />
                 <span className="tabular-nums font-semibold text-[var(--text)]">
                   {activePoint.tasksDone}/{activePoint.tasksTarget}
                 </span>
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-[#FB8A2E]" />
+                <span className="h-2 w-2 rounded-full bg-[var(--brand-secondary)]" />
                 <span className="tabular-nums font-semibold text-[var(--text)]">
                   {activePoint.isEmpty ? (activePoint.note ?? "0") : activePoint.score}
                 </span>
@@ -165,43 +194,48 @@ export function HatchedBarChartCard({
           </div>
         ) : null}
 
-        {activePoint ? (
-          <div
-            style={{
-              left: `${((leftPad + (safeIndex + 0.5) * colStep) / svgWidth) * 100}%`,
-              top: `${Math.max(2, Math.min(54, 100 - activePercent * 0.78 - 22))}%`,
-            }}
-            className={cn(
-              "pointer-events-none absolute z-20 hidden w-max max-w-[205px] rounded-2xl border border-[var(--border)]/90 bg-[var(--surface)] px-3.5 py-2.5 shadow-[0_10px_28px_rgba(17,18,20,0.10)] transition-[left,top,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none sm:block",
-              flipTooltipLeft ? "-translate-x-[116%]" : "translate-x-[16%]"
-            )}
-          >
-            <div className="text-[12px] font-medium text-[var(--text-muted)]">
-              {activePoint.fullLabel}
-            </div>
-            <div className="mt-1.5 flex items-center gap-1.5 text-[13px] text-[var(--text)]">
-              <span className="h-2 w-2 rounded-full bg-[#2689F5]" />
-              <span className="text-[var(--text-muted)]">Tugas:</span>
-              <span className="tabular-nums font-semibold">
-                {activePoint.tasksDone}/{activePoint.tasksTarget}
-              </span>
-            </div>
-            <div className="mt-0.5 flex items-center gap-1.5 text-[13px] text-[var(--text)]">
-              <span className="h-2 w-2 rounded-full bg-[#FB8A2E]" />
-              <span className="text-[var(--text-muted)]">Skor:</span>
-              <span className="tabular-nums font-semibold">
-                {activePoint.isEmpty ? (activePoint.note ?? "0") : activePoint.score}
-              </span>
-            </div>
-          </div>
-        ) : null}
+        <div className="relative aspect-[820/264] w-full">
+          {activePoint ? (
+            <motion.div
+              initial={false}
+              animate={{
+                left: `${tooltipLeftPercent}%`,
+                top: `${tooltipTopPercent}%`,
+                x: flipTooltipLeft ? "-100%" : "0%",
+              }}
+              transition={
+                shouldReduceMotion
+                  ? { duration: 0 }
+                  : { type: "spring", stiffness: 360, damping: 30 }
+              }
+              className="pointer-events-none absolute z-20 hidden w-max max-w-[205px] rounded-2xl border border-[var(--border)]/90 bg-[var(--surface)] px-3.5 py-2.5 shadow-[0_10px_28px_rgba(17,18,20,0.10)] dark:shadow-[0_12px_30px_rgba(0,0,0,0.45)] sm:block"
+            >
+              <div className="text-[12px] font-medium text-[var(--text-muted)]">
+                {activePoint.fullLabel}
+              </div>
+              <div className="mt-1.5 flex items-center gap-1.5 text-[13px] text-[var(--text)]">
+                <span className="h-2 w-2 rounded-full bg-[var(--brand-primary)]" />
+                <span className="text-[var(--text-muted)]">Tugas:</span>
+                <span className="tabular-nums font-semibold">
+                  {activePoint.tasksDone}/{activePoint.tasksTarget}
+                </span>
+              </div>
+              <div className="mt-0.5 flex items-center gap-1.5 text-[13px] text-[var(--text)]">
+                <span className="h-2 w-2 rounded-full bg-[var(--brand-secondary)]" />
+                <span className="text-[var(--text-muted)]">Skor:</span>
+                <span className="tabular-nums font-semibold">
+                  {activePoint.isEmpty ? (activePoint.note ?? "0") : activePoint.score}
+                </span>
+              </div>
+            </motion.div>
+          ) : null}
 
-        <svg
-          viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-          className="h-[250px] w-full select-none sm:h-[272px]"
-          role="img"
-          aria-label="Grafik batang mingguan tugas dan skor nilai"
-        >
+          <svg
+            viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+            className="block h-full w-full select-none"
+            role="img"
+            aria-label="Grafik batang mingguan tugas dan skor nilai"
+          >
           <defs>
             <pattern
               id={`bar-hatch-${patternId}`}
@@ -248,15 +282,30 @@ export function HatchedBarChartCard({
 
             const isSelected = index === safeIndex;
             const baseColor =
-              point.primaryColor === "orange" ? "#FB8A2E" : "#2689F5";
+              point.primaryColor === "secondary"
+                ? "var(--brand-secondary)"
+                : "var(--brand-primary)";
             const showStackedCap =
               metricFilter === "all" && point.stacked && barHeight > barWidth + 14;
             const capHeight = showStackedCap ? Math.min(34, barHeight * 0.28) : 0;
             const clipId = `pill-clip-${patternId}-${index}`;
+            const barTransition = shouldReduceMotion
+              ? { duration: 0 }
+              : {
+                  duration: 0.45,
+                  delay: hasEnteredRef.current ? index * 0.01 : index * 0.022,
+                  ease: [0.22, 1, 0.36, 1] as const,
+                };
+            const barOpacity =
+              barHeight === 0
+                ? 0
+                : hoveredIndex !== null && !isSelected
+                  ? 0.78
+                  : 1;
 
             return (
               <g
-                key={point.id}
+                key={`${patternId}-${index}`}
                 role="button"
                 tabIndex={0}
                 aria-label={`${point.fullLabel}: ${point.tasksDone} dari ${point.tasksTarget} tugas, skor ${point.score}`}
@@ -269,7 +318,7 @@ export function HatchedBarChartCard({
                     setSelectedIndex(index);
                   }
                 }}
-                className="cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--brand-blue)] focus-visible:outline-offset-2"
+                className="cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)] focus-visible:outline-offset-2"
               >
                 <rect
                   x={x - 3}
@@ -289,61 +338,91 @@ export function HatchedBarChartCard({
                   fill={`url(#bar-hatch-${patternId})`}
                 />
 
-                {barHeight > 0 ? (
-                  showStackedCap ? (
-                    <>
-                      <defs>
-                        <clipPath id={clipId}>
-                          <rect
-                            x={x}
-                            y={barY}
-                            width={barWidth}
-                            height={barHeight}
-                            rx={radius}
-                            ry={radius}
-                          />
-                        </clipPath>
-                      </defs>
-                      <g clipPath={`url(#${clipId})`}>
-                        <rect
+                {showStackedCap ? (
+                  <>
+                    <defs>
+                      <clipPath id={clipId}>
+                        <motion.rect
                           x={x}
-                          y={barY + capHeight - 4}
                           width={barWidth}
-                          height={barHeight - capHeight + 4}
-                          fill="#2689F5"
-                        />
-                        <rect
-                          x={x}
-                          y={barY}
-                          width={barWidth}
-                          height={capHeight + 6}
                           rx={radius}
                           ry={radius}
-                          fill="#FB8A2E"
+                          initial={
+                            shouldReduceMotion
+                              ? false
+                              : { y: chartBottom, height: 0 }
+                          }
+                          animate={{ y: barY, height: barHeight }}
+                          transition={barTransition}
                         />
-                      </g>
-                    </>
-                  ) : (
-                    <rect
-                      x={x}
-                      y={barY}
-                      width={barWidth}
-                      height={barHeight}
-                      rx={radius}
-                      ry={radius}
-                      fill={baseColor}
-                      opacity={hoveredIndex !== null && !isSelected ? 0.78 : 1}
+                      </clipPath>
+                    </defs>
+                    <g
+                      clipPath={`url(#${clipId})`}
+                      opacity={barOpacity}
                       className="transition-[opacity] duration-150 motion-reduce:transition-none"
-                    />
-                  )
-                ) : null}
+                    >
+                      <motion.rect
+                        x={x}
+                        width={barWidth}
+                        fill="var(--brand-primary)"
+                        initial={
+                          shouldReduceMotion
+                            ? false
+                            : { y: chartBottom, height: 0 }
+                        }
+                        animate={{
+                          y: barY + capHeight - 4,
+                          height: Math.max(0, barHeight - capHeight + 4),
+                        }}
+                        transition={barTransition}
+                      />
+                      <motion.rect
+                        x={x}
+                        width={barWidth}
+                        rx={radius}
+                        ry={radius}
+                        fill="var(--brand-tertiary)"
+                        initial={
+                          shouldReduceMotion
+                            ? false
+                            : { y: chartBottom, height: 0 }
+                        }
+                        animate={{
+                          y: barY,
+                          height: capHeight + 6,
+                        }}
+                        transition={barTransition}
+                      />
+                    </g>
+                  </>
+                ) : (
+                  <motion.rect
+                    x={x}
+                    width={barWidth}
+                    rx={radius}
+                    ry={radius}
+                    fill={baseColor}
+                    initial={
+                      shouldReduceMotion
+                        ? false
+                        : { y: chartBottom, height: 0 }
+                    }
+                    animate={{
+                      y: barY,
+                      height: barHeight,
+                      opacity: barOpacity,
+                    }}
+                    transition={barTransition}
+                  />
+                )}
 
                 <text
                   x={cx}
                   y={chartBottom + 20}
                   textAnchor="middle"
                   className={cn(
-                    "tabular-nums text-[12px] transition-[fill] duration-150",
+                    "tabular-nums text-[12px] transition-[fill] duration-150 motion-reduce:transition-none",
                     isSelected
                       ? "fill-[var(--text)] font-semibold"
                       : "fill-[var(--text-muted)] font-normal"
@@ -358,7 +437,8 @@ export function HatchedBarChartCard({
               </g>
             );
           })}
-        </svg>
+          </svg>
+        </div>
       </div>
     </section>
   );

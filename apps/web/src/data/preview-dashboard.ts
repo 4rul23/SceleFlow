@@ -9,7 +9,7 @@ export interface MetricStripItem {
   label: string;
   value: string;
   delta: string;
-  deltaTone: "emerald" | "orange" | "muted";
+  deltaTone: "success" | "danger" | "marine" | "muted";
   deltaDirection: "up" | "down" | "neutral";
   href: "/gpa" | "/assignments" | "/lms";
 }
@@ -28,7 +28,7 @@ export interface WeeklyBarPoint {
   score: number;
   tasksDone: number;
   tasksTarget: number;
-  primaryColor: "blue" | "orange";
+  primaryColor: "primary" | "secondary";
   stacked?: boolean;
   isEmpty?: boolean;
   note?: string;
@@ -93,7 +93,7 @@ export interface DashboardSnapshot {
   progressRail: ReadonlyArray<ProgressRailSegment>;
   chartTitle: string;
   chartDelta: string;
-  chartDeltaTone: "emerald" | "orange";
+  chartDeltaTone: "success" | "danger";
   defaultSelectedWeekIndex: number;
   weeklySeries: ReadonlyArray<WeeklyBarPoint>;
   sceleHighlight: SceleHighlightData;
@@ -111,6 +111,12 @@ export const SEMESTER_OPTIONS: ReadonlyArray<{
   { value: "genap-2024", label: "Genap 2024/2025" },
 ];
 
+const COURSE_ARC_COLORS = [
+  "var(--brand-aura)",
+  "color-mix(in srgb, var(--brand-primary) 38%, var(--brand-aura))",
+  "var(--brand-primary)",
+] as const;
+
 export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
   "gasal-2025": {
     semesterLabel: "Fasilkom UI · Gasal 2025/2026",
@@ -121,7 +127,7 @@ export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
         label: "IPK Prediksi",
         value: "3.78",
         delta: "+0.09 vs sem lalu",
-        deltaTone: "emerald",
+        deltaTone: "success",
         deltaDirection: "up",
         href: "/gpa",
       },
@@ -130,7 +136,7 @@ export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
         label: "Tugas Aktif SCELE",
         value: "5",
         delta: "2 tenggat <48j",
-        deltaTone: "orange",
+        deltaTone: "danger",
         deltaDirection: "down",
         href: "/assignments",
       },
@@ -139,7 +145,7 @@ export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
         label: "Rata-rata Nilai",
         value: "87.4",
         delta: "+4.1 vs UTS",
-        deltaTone: "emerald",
+        deltaTone: "success",
         deltaDirection: "up",
         href: "/gpa",
       },
@@ -148,33 +154,33 @@ export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
         label: "SKS Ditempuh",
         value: "84 SKS",
         delta: "20 SKS aktif",
-        deltaTone: "emerald",
+        deltaTone: "marine",
         deltaDirection: "up",
         href: "/gpa",
       },
     ],
     progressRail: [
-      { id: "wajib-fak", label: "Wajib Fakultas", percent: 24, color: "#2689F5" },
-      { id: "wajib-prodi", label: "Wajib Prodi", percent: 28, color: "#FB8A2E" },
-      { id: "semester-aktif", label: "Semester Berjalan", percent: 22, color: "#10B968" },
+      { id: "wajib-fak", label: "Wajib Fakultas", percent: 24, color: "var(--brand-tertiary)" },
+      { id: "wajib-prodi", label: "Wajib Prodi", percent: 28, color: "var(--brand-primary)" },
+      { id: "semester-aktif", label: "Semester Berjalan", percent: 22, color: "var(--brand-secondary)" },
     ],
     chartTitle: "Tugas & Nilai per Minggu",
     chartDelta: "+14% progres dibanding bulan lalu",
-    chartDeltaTone: "emerald",
+    chartDeltaTone: "success",
     defaultSelectedWeekIndex: 9,
     weeklySeries: [
-      { id: "mg-1", label: "Mg 1", fullLabel: "Minggu 1 · Gasal 25/26", score: 34, tasksDone: 3, tasksTarget: 4, primaryColor: "orange" },
-      { id: "mg-2", label: "Mg 2", fullLabel: "Minggu 2 · Gasal 25/26", score: 52, tasksDone: 5, tasksTarget: 5, primaryColor: "blue" },
-      { id: "mg-3", label: "Mg 3", fullLabel: "Minggu 3 · Gasal 25/26", score: 44, tasksDone: 4, tasksTarget: 5, primaryColor: "blue" },
-      { id: "mg-4", label: "Mg 4", fullLabel: "Minggu 4 · Gasal 25/26", score: 48, tasksDone: 5, tasksTarget: 6, primaryColor: "orange" },
-      { id: "mg-5", label: "Mg 5", fullLabel: "Minggu 5 · Gasal 25/26", score: 60, tasksDone: 6, tasksTarget: 6, primaryColor: "blue" },
-      { id: "mg-6", label: "Mg 6", fullLabel: "Minggu 6 · Gasal 25/26", score: 74, tasksDone: 8, tasksTarget: 8, primaryColor: "blue" },
-      { id: "mg-7", label: "Mg 7", fullLabel: "Minggu 7 · Gasal 25/26", score: 58, tasksDone: 6, tasksTarget: 7, primaryColor: "blue" },
-      { id: "mg-8", label: "Mg 8", fullLabel: "Minggu 8 · Gasal 25/26", score: 68, tasksDone: 7, tasksTarget: 8, primaryColor: "blue" },
-      { id: "mg-9", label: "Mg 9", fullLabel: "Minggu 9 · Gasal 25/26", score: 78, tasksDone: 8, tasksTarget: 9, primaryColor: "orange" },
-      { id: "mg-10", label: "Mg 10", fullLabel: "Minggu 10 · Gasal 25/26", score: 92, tasksDone: 11, tasksTarget: 11, primaryColor: "blue", stacked: true },
-      { id: "mg-11", label: "Mg 11", fullLabel: "Minggu 11 · Gasal 25/26", score: 66, tasksDone: 7, tasksTarget: 8, primaryColor: "blue" },
-      { id: "mg-12", label: "Mg 12", fullLabel: "Minggu 12 · Jadwal UAS", score: 0, tasksDone: 0, tasksTarget: 4, primaryColor: "blue", isEmpty: true, note: "Jadwal UAS" },
+      { id: "mg-1", label: "Mg 1", fullLabel: "Minggu 1 · Gasal 25/26", score: 34, tasksDone: 3, tasksTarget: 4, primaryColor: "secondary" },
+      { id: "mg-2", label: "Mg 2", fullLabel: "Minggu 2 · Gasal 25/26", score: 52, tasksDone: 5, tasksTarget: 5, primaryColor: "primary" },
+      { id: "mg-3", label: "Mg 3", fullLabel: "Minggu 3 · Gasal 25/26", score: 44, tasksDone: 4, tasksTarget: 5, primaryColor: "secondary" },
+      { id: "mg-4", label: "Mg 4", fullLabel: "Minggu 4 · Gasal 25/26", score: 48, tasksDone: 5, tasksTarget: 6, primaryColor: "primary" },
+      { id: "mg-5", label: "Mg 5", fullLabel: "Minggu 5 · Gasal 25/26", score: 60, tasksDone: 6, tasksTarget: 6, primaryColor: "secondary" },
+      { id: "mg-6", label: "Mg 6", fullLabel: "Minggu 6 · Gasal 25/26", score: 74, tasksDone: 8, tasksTarget: 8, primaryColor: "primary" },
+      { id: "mg-7", label: "Mg 7", fullLabel: "Minggu 7 · Gasal 25/26", score: 58, tasksDone: 6, tasksTarget: 7, primaryColor: "secondary" },
+      { id: "mg-8", label: "Mg 8", fullLabel: "Minggu 8 · Gasal 25/26", score: 68, tasksDone: 7, tasksTarget: 8, primaryColor: "primary" },
+      { id: "mg-9", label: "Mg 9", fullLabel: "Minggu 9 · Gasal 25/26", score: 78, tasksDone: 8, tasksTarget: 9, primaryColor: "secondary" },
+      { id: "mg-10", label: "Mg 10", fullLabel: "Minggu 10 · Gasal 25/26", score: 92, tasksDone: 11, tasksTarget: 11, primaryColor: "primary", stacked: true },
+      { id: "mg-11", label: "Mg 11", fullLabel: "Minggu 11 · Gasal 25/26", score: 66, tasksDone: 7, tasksTarget: 8, primaryColor: "secondary" },
+      { id: "mg-12", label: "Mg 12", fullLabel: "Minggu 12 · Jadwal UAS", score: 0, tasksDone: 0, tasksTarget: 4, primaryColor: "primary", isEmpty: true, note: "Jadwal UAS" },
     ],
     sceleHighlight: {
       stagePills: [
@@ -197,15 +203,15 @@ export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
       centerValue: "3.78",
       centerCaption: "IPK Kumulatif",
       segments: [
-        { id: "indeks-a", label: "Indeks A", percent: 64, color: "#10B968" },
-        { id: "indeks-b", label: "Indeks B", percent: 24, color: "#FB8A2E" },
-        { id: "berjalan", label: "Berjalan", percent: 12, color: "#2689F5" },
+        { id: "indeks-a", label: "Indeks A", percent: 64, color: "var(--brand-primary)" },
+        { id: "indeks-b", label: "Indeks B", percent: 24, color: "var(--brand-secondary)" },
+        { id: "berjalan", label: "Berjalan", percent: 12, color: "var(--brand-tertiary)" },
       ],
     },
     coursePerformance: [
-      { id: "ddp2", code: "DDP 2", fullName: "Dasar-Dasar Pemrograman 2", percent: 92, color: "#CFE5FF" },
-      { id: "sda", code: "SDA", fullName: "Struktur Data & Algoritma", percent: 86, color: "#7BB8FA" },
-      { id: "basdat", code: "Basis Data", fullName: "Basis Data", percent: 81, color: "#2689F5" },
+      { id: "ddp2", code: "DDP 2", fullName: "Dasar-Dasar Pemrograman 2", percent: 92, color: COURSE_ARC_COLORS[0] },
+      { id: "sda", code: "SDA", fullName: "Struktur Data & Algoritma", percent: 86, color: COURSE_ARC_COLORS[1] },
+      { id: "basdat", code: "Basis Data", fullName: "Basis Data", percent: 81, color: COURSE_ARC_COLORS[2] },
     ],
     assignmentStatus: {
       completed: 14,
@@ -214,10 +220,10 @@ export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
       caption: "4 tugas aktif menunggu submisi",
     },
     creditComposition: [
-      { id: "wajib-prodi", label: "Wajib Prodi", credits: 63, percent: 43.8, color: "#2689F5", highlightCallout: true },
-      { id: "wajib-fak", label: "Wajib Fakultas", credits: 28, percent: 19.4, color: "#FB8A2E" },
-      { id: "pilihan", label: "Pilihan", credits: 17, percent: 11.8, color: "#F9B49B" },
-      { id: "sisa", label: "Sisa SKS", credits: 36, percent: 25.0, color: "#10B968", hatched: true },
+      { id: "wajib-prodi", label: "Wajib Prodi", credits: 63, percent: 43.8, color: "var(--brand-primary)", highlightCallout: true },
+      { id: "wajib-fak", label: "Wajib Fakultas", credits: 28, percent: 19.4, color: "var(--brand-secondary)" },
+      { id: "pilihan", label: "Pilihan", credits: 17, percent: 11.8, color: "var(--brand-soft)" },
+      { id: "sisa", label: "Sisa SKS", credits: 36, percent: 25.0, color: "var(--brand-tertiary)", hatched: true },
     ],
   },
   "genap-2024": {
@@ -229,7 +235,7 @@ export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
         label: "IP Semester",
         value: "3.69",
         delta: "+0.05 vs target",
-        deltaTone: "emerald",
+        deltaTone: "success",
         deltaDirection: "up",
         href: "/gpa",
       },
@@ -238,7 +244,7 @@ export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
         label: "Tugas Aktif SCELE",
         value: "0",
         delta: "22/22 tuntas",
-        deltaTone: "emerald",
+        deltaTone: "success",
         deltaDirection: "up",
         href: "/assignments",
       },
@@ -247,7 +253,7 @@ export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
         label: "Rata-rata Nilai",
         value: "83.3",
         delta: "+2.6 vs semester 3",
-        deltaTone: "emerald",
+        deltaTone: "success",
         deltaDirection: "up",
         href: "/gpa",
       },
@@ -256,33 +262,33 @@ export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
         label: "SKS Ditempuh",
         value: "64 SKS",
         delta: "20 SKS lulus",
-        deltaTone: "emerald",
+        deltaTone: "marine",
         deltaDirection: "up",
         href: "/gpa",
       },
     ],
     progressRail: [
-      { id: "wajib-fak", label: "Wajib Fakultas", percent: 22, color: "#2689F5" },
-      { id: "wajib-prodi", label: "Wajib Prodi", percent: 24, color: "#FB8A2E" },
-      { id: "semester-aktif", label: "Semester Selesai", percent: 18, color: "#10B968" },
+      { id: "wajib-fak", label: "Wajib Fakultas", percent: 22, color: "var(--brand-tertiary)" },
+      { id: "wajib-prodi", label: "Wajib Prodi", percent: 24, color: "var(--brand-primary)" },
+      { id: "semester-aktif", label: "Semester Selesai", percent: 18, color: "var(--brand-secondary)" },
     ],
     chartTitle: "Tugas & Nilai per Minggu",
     chartDelta: "+9% konsistensi pengumpulan tepat waktu",
-    chartDeltaTone: "emerald",
+    chartDeltaTone: "success",
     defaultSelectedWeekIndex: 7,
     weeklySeries: [
-      { id: "mg-1", label: "Mg 1", fullLabel: "Minggu 1 · Genap 24/25", score: 42, tasksDone: 4, tasksTarget: 4, primaryColor: "blue" },
-      { id: "mg-2", label: "Mg 2", fullLabel: "Minggu 2 · Genap 24/25", score: 56, tasksDone: 5, tasksTarget: 5, primaryColor: "orange" },
-      { id: "mg-3", label: "Mg 3", fullLabel: "Minggu 3 · Genap 24/25", score: 62, tasksDone: 6, tasksTarget: 6, primaryColor: "blue" },
-      { id: "mg-4", label: "Mg 4", fullLabel: "Minggu 4 · Genap 24/25", score: 54, tasksDone: 5, tasksTarget: 5, primaryColor: "blue" },
-      { id: "mg-5", label: "Mg 5", fullLabel: "Minggu 5 · Genap 24/25", score: 70, tasksDone: 7, tasksTarget: 7, primaryColor: "orange" },
-      { id: "mg-6", label: "Mg 6", fullLabel: "Minggu 6 · Genap 24/25", score: 64, tasksDone: 6, tasksTarget: 6, primaryColor: "blue" },
-      { id: "mg-7", label: "Mg 7", fullLabel: "Minggu 7 · Genap 24/25", score: 76, tasksDone: 8, tasksTarget: 8, primaryColor: "blue" },
-      { id: "mg-8", label: "Mg 8", fullLabel: "Minggu 8 · Genap 24/25", score: 89, tasksDone: 10, tasksTarget: 10, primaryColor: "blue", stacked: true },
-      { id: "mg-9", label: "Mg 9", fullLabel: "Minggu 9 · Genap 24/25", score: 72, tasksDone: 7, tasksTarget: 7, primaryColor: "orange" },
-      { id: "mg-10", label: "Mg 10", fullLabel: "Minggu 10 · Genap 24/25", score: 82, tasksDone: 8, tasksTarget: 8, primaryColor: "blue" },
-      { id: "mg-11", label: "Mg 11", fullLabel: "Minggu 11 · Genap 24/25", score: 85, tasksDone: 9, tasksTarget: 9, primaryColor: "orange" },
-      { id: "mg-12", label: "Mg 12", fullLabel: "Minggu 12 · Evaluasi UAS", score: 79, tasksDone: 8, tasksTarget: 8, primaryColor: "blue" },
+      { id: "mg-1", label: "Mg 1", fullLabel: "Minggu 1 · Genap 24/25", score: 42, tasksDone: 4, tasksTarget: 4, primaryColor: "primary" },
+      { id: "mg-2", label: "Mg 2", fullLabel: "Minggu 2 · Genap 24/25", score: 56, tasksDone: 5, tasksTarget: 5, primaryColor: "secondary" },
+      { id: "mg-3", label: "Mg 3", fullLabel: "Minggu 3 · Genap 24/25", score: 62, tasksDone: 6, tasksTarget: 6, primaryColor: "primary" },
+      { id: "mg-4", label: "Mg 4", fullLabel: "Minggu 4 · Genap 24/25", score: 54, tasksDone: 5, tasksTarget: 5, primaryColor: "secondary" },
+      { id: "mg-5", label: "Mg 5", fullLabel: "Minggu 5 · Genap 24/25", score: 70, tasksDone: 7, tasksTarget: 7, primaryColor: "primary" },
+      { id: "mg-6", label: "Mg 6", fullLabel: "Minggu 6 · Genap 24/25", score: 64, tasksDone: 6, tasksTarget: 6, primaryColor: "secondary" },
+      { id: "mg-7", label: "Mg 7", fullLabel: "Minggu 7 · Genap 24/25", score: 76, tasksDone: 8, tasksTarget: 8, primaryColor: "primary" },
+      { id: "mg-8", label: "Mg 8", fullLabel: "Minggu 8 · Genap 24/25", score: 89, tasksDone: 10, tasksTarget: 10, primaryColor: "primary", stacked: true },
+      { id: "mg-9", label: "Mg 9", fullLabel: "Minggu 9 · Genap 24/25", score: 72, tasksDone: 7, tasksTarget: 7, primaryColor: "secondary" },
+      { id: "mg-10", label: "Mg 10", fullLabel: "Minggu 10 · Genap 24/25", score: 82, tasksDone: 8, tasksTarget: 8, primaryColor: "primary" },
+      { id: "mg-11", label: "Mg 11", fullLabel: "Minggu 11 · Genap 24/25", score: 85, tasksDone: 9, tasksTarget: 9, primaryColor: "secondary" },
+      { id: "mg-12", label: "Mg 12", fullLabel: "Minggu 12 · Evaluasi UAS", score: 79, tasksDone: 8, tasksTarget: 8, primaryColor: "primary" },
     ],
     sceleHighlight: {
       stagePills: [
@@ -305,15 +311,15 @@ export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
       centerValue: "3.69",
       centerCaption: "IP Semester",
       segments: [
-        { id: "indeks-a", label: "Indeks A", percent: 58, color: "#10B968" },
-        { id: "indeks-b", label: "Indeks B", percent: 34, color: "#FB8A2E" },
-        { id: "berjalan", label: "Selesai", percent: 8, color: "#2689F5" },
+        { id: "indeks-a", label: "Indeks A", percent: 58, color: "var(--brand-primary)" },
+        { id: "indeks-b", label: "Indeks B", percent: 34, color: "var(--brand-secondary)" },
+        { id: "berjalan", label: "Selesai", percent: 8, color: "var(--brand-tertiary)" },
       ],
     },
     coursePerformance: [
-      { id: "jarkom", code: "Jarkom", fullName: "Jaringan Komputer", percent: 94, color: "#CFE5FF" },
-      { id: "alin", code: "Alin", fullName: "Aljabar Linier", percent: 88, color: "#7BB8FA" },
-      { id: "sisop", code: "Sisop", fullName: "Sistem Operasi", percent: 84, color: "#2689F5" },
+      { id: "jarkom", code: "Jarkom", fullName: "Jaringan Komputer", percent: 94, color: COURSE_ARC_COLORS[0] },
+      { id: "alin", code: "Alin", fullName: "Aljabar Linier", percent: 88, color: COURSE_ARC_COLORS[1] },
+      { id: "sisop", code: "Sisop", fullName: "Sistem Operasi", percent: 84, color: COURSE_ARC_COLORS[2] },
     ],
     assignmentStatus: {
       completed: 22,
@@ -322,10 +328,10 @@ export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
       caption: "Seluruh tugas semester genap selesai",
     },
     creditComposition: [
-      { id: "wajib-prodi", label: "Wajib Prodi", credits: 56, percent: 38.9, color: "#2689F5", highlightCallout: true },
-      { id: "wajib-fak", label: "Wajib Fakultas", credits: 28, percent: 19.4, color: "#FB8A2E" },
-      { id: "pilihan", label: "Pilihan", credits: 10, percent: 6.9, color: "#F9B49B" },
-      { id: "sisa", label: "Sisa SKS", credits: 50, percent: 34.8, color: "#10B968", hatched: true },
+      { id: "wajib-prodi", label: "Wajib Prodi", credits: 56, percent: 38.9, color: "var(--brand-primary)", highlightCallout: true },
+      { id: "wajib-fak", label: "Wajib Fakultas", credits: 28, percent: 19.4, color: "var(--brand-secondary)" },
+      { id: "pilihan", label: "Pilihan", credits: 10, percent: 6.9, color: "var(--brand-soft)" },
+      { id: "sisa", label: "Sisa SKS", credits: 50, percent: 34.8, color: "var(--brand-tertiary)", hatched: true },
     ],
   },
 };
@@ -397,16 +403,16 @@ export function buildLocalDashboardSnapshot(params: {
       code: c.code || c.name.slice(0, 10),
       fullName: c.name,
       percent: Math.round(c.numericScore ?? (c.gradePoint ?? 0) * 25),
-      color: idx === 0 ? "#CFE5FF" : idx === 1 ? "#7BB8FA" : "#2689F5",
+      color: COURSE_ARC_COLORS[idx] ?? COURSE_ARC_COLORS[2],
     }));
 
   const fallbackCourses: CoursePerformanceItem[] =
     topCourses.length > 0
       ? topCourses
       : [
-          { id: "empty-1", code: "Belum ada", fullName: "Tambah mata kuliah di Nilai & IPK", percent: 0, color: "#CFE5FF" },
-          { id: "empty-2", code: "Data lokal", fullName: "Belum ada skor matkul", percent: 0, color: "#7BB8FA" },
-          { id: "empty-3", code: "Kosong", fullName: "Belum ada skor matkul", percent: 0, color: "#2689F5" },
+          { id: "empty-1", code: "Belum ada", fullName: "Tambah mata kuliah di Nilai & IPK", percent: 0, color: COURSE_ARC_COLORS[0] },
+          { id: "empty-2", code: "Data lokal", fullName: "Belum ada skor matkul", percent: 0, color: COURSE_ARC_COLORS[1] },
+          { id: "empty-3", code: "Kosong", fullName: "Belum ada skor matkul", percent: 0, color: COURSE_ARC_COLORS[2] },
         ];
 
   const weeklySeries: WeeklyBarPoint[] = Array.from({ length: 12 }, (_, idx) => {
@@ -422,7 +428,7 @@ export function buildLocalDashboardSnapshot(params: {
       score,
       tasksDone: doneAssignments.length,
       tasksTarget: Math.max(assignments.length, 1),
-      primaryColor: idx % 3 === 0 ? "orange" : "blue",
+      primaryColor: idx % 2 === 0 ? "primary" : "secondary",
       isEmpty,
       note: isEmpty ? "Belum ada mata kuliah" : undefined,
     };
@@ -453,7 +459,7 @@ export function buildLocalDashboardSnapshot(params: {
           summary.gradedCredits > 0
             ? `${summary.gradedCredits} SKS bernilai`
             : "Belum ada nilai",
-        deltaTone: summary.gradedCredits > 0 ? "emerald" : "muted",
+        deltaTone: summary.gradedCredits > 0 ? "success" : "muted",
         deltaDirection: summary.gradedCredits > 0 ? "up" : "neutral",
         href: "/gpa",
       },
@@ -465,7 +471,7 @@ export function buildLocalDashboardSnapshot(params: {
           urgentCount > 0
             ? `${urgentCount} tenggat <48j`
             : `${doneAssignments.length} tugas selesai`,
-        deltaTone: urgentCount > 0 ? "orange" : "emerald",
+        deltaTone: urgentCount > 0 ? "danger" : "success",
         deltaDirection: urgentCount > 0 ? "down" : "up",
         href: "/assignments",
       },
@@ -477,7 +483,7 @@ export function buildLocalDashboardSnapshot(params: {
           numericScores.length > 0
             ? `Dari ${numericScores.length} matkul`
             : "Belum ada skor angka",
-        deltaTone: numericScores.length > 0 ? "emerald" : "muted",
+        deltaTone: numericScores.length > 0 ? "success" : "muted",
         deltaDirection: numericScores.length > 0 ? "up" : "neutral",
         href: "/gpa",
       },
@@ -486,7 +492,7 @@ export function buildLocalDashboardSnapshot(params: {
         label: "SKS Tercatat",
         value: `${summary.totalCredits} SKS`,
         delta: `${courses.length} mata kuliah`,
-        deltaTone: courses.length > 0 ? "emerald" : "muted",
+        deltaTone: courses.length > 0 ? "marine" : "muted",
         deltaDirection: courses.length > 0 ? "up" : "neutral",
         href: "/gpa",
       },
@@ -496,19 +502,19 @@ export function buildLocalDashboardSnapshot(params: {
         id: "graded",
         label: "SKS Bernilai",
         percent: Math.min(40, Math.round(gradedRatio * 0.4)),
-        color: "#2689F5",
+        color: "var(--brand-tertiary)",
       },
       {
         id: "tasks",
         label: "Tugas Selesai",
         percent: Math.min(30, Math.round(taskRatio * 0.3)),
-        color: "#FB8A2E",
+        color: "var(--brand-primary)",
       },
       {
         id: "lms",
         label: "Koneksi LMS",
         percent: lms?.connected ? 18 : 6,
-        color: "#10B968",
+        color: "var(--brand-secondary)",
       },
     ],
     chartTitle: "Skor Mata Kuliah Lokal",
@@ -516,7 +522,7 @@ export function buildLocalDashboardSnapshot(params: {
       courses.length > 0
         ? `${courses.length} matkul aktif di workspace lokal`
         : "Tambahkan matkul di Nilai & IPK untuk melihat grafik",
-    chartDeltaTone: courses.length > 0 ? "emerald" : "orange",
+    chartDeltaTone: courses.length > 0 ? "success" : "danger",
     defaultSelectedWeekIndex: 0,
     weeklySeries,
     sceleHighlight: {
@@ -552,9 +558,9 @@ export function buildLocalDashboardSnapshot(params: {
       centerValue: summary.gradedCredits > 0 ? summary.gpa.toFixed(2) : "0.00",
       centerCaption: "IPK Lokal",
       segments: [
-        { id: "indeks-a", label: "Indeks A", percent: aPct, color: "#10B968" },
-        { id: "indeks-b", label: "Indeks B", percent: bPct, color: "#FB8A2E" },
-        { id: "berjalan", label: "Berjalan", percent: ongoingPct, color: "#2689F5" },
+        { id: "indeks-a", label: "Indeks A", percent: aPct, color: "var(--brand-primary)" },
+        { id: "indeks-b", label: "Indeks B", percent: bPct, color: "var(--brand-secondary)" },
+        { id: "berjalan", label: "Berjalan", percent: ongoingPct, color: "var(--brand-tertiary)" },
       ],
     },
     coursePerformance: fallbackCourses,
@@ -573,7 +579,7 @@ export function buildLocalDashboardSnapshot(params: {
         label: "SKS Bernilai",
         credits: summary.gradedCredits,
         percent: completedPct,
-        color: "#2689F5",
+        color: "var(--brand-primary)",
         highlightCallout: summary.gradedCredits > 0,
       },
       {
@@ -581,7 +587,7 @@ export function buildLocalDashboardSnapshot(params: {
         label: "Sedang Diambil",
         credits: ongoingCredits,
         percent: activeSksPct,
-        color: "#FB8A2E",
+        color: "var(--brand-secondary)",
         highlightCallout: summary.gradedCredits === 0 && ongoingCredits > 0,
       },
       {
@@ -589,7 +595,7 @@ export function buildLocalDashboardSnapshot(params: {
         label: "Target Lulus 144",
         credits: remainingSks,
         percent: remainingPct,
-        color: "#10B968",
+        color: "var(--brand-tertiary)",
         hatched: true,
         highlightCallout: summary.gradedCredits === 0 && ongoingCredits === 0,
       },
