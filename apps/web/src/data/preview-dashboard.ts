@@ -1,6 +1,10 @@
-import type { Assignment, Course, LmsStatusResponse } from "@ddp/shared";
+import type {
+  Assignment,
+  Course,
+  GpaSummary,
+  LmsStatusResponse,
+} from "@ddp/shared";
 
-export type SemesterKey = "gasal-2025" | "genap-2024";
 export type DashboardDataMode = "preview" | "local";
 export type ChartMetricFilter = "all" | "score" | "tasks";
 
@@ -103,246 +107,145 @@ export interface DashboardSnapshot {
   creditComposition: ReadonlyArray<CreditSliceItem>;
 }
 
-export const SEMESTER_OPTIONS: ReadonlyArray<{
-  value: SemesterKey;
-  label: string;
-}> = [
-  { value: "gasal-2025", label: "Gasal 2025/2026" },
-  { value: "genap-2024", label: "Genap 2024/2025" },
-];
-
 const COURSE_ARC_COLORS = [
   "var(--brand-aura)",
   "color-mix(in srgb, var(--brand-primary) 38%, var(--brand-aura))",
   "var(--brand-primary)",
 ] as const;
 
-export const PREVIEW_DASHBOARDS: Record<SemesterKey, DashboardSnapshot> = {
-  "gasal-2025": {
-    semesterLabel: "Fasilkom UI · Gasal 2025/2026",
-    subtitle: "Pantau progres tugas SCELE, distribusi nilai matkul, dan target IPK.",
-    metrics: [
-      {
-        id: "gpa",
-        label: "IPK Prediksi",
-        value: "3.78",
-        delta: "+0.09 vs sem lalu",
-        deltaTone: "success",
-        deltaDirection: "up",
-        href: "/gpa",
-      },
-      {
-        id: "tasks",
-        label: "Tugas Aktif SCELE",
-        value: "5",
-        delta: "2 tenggat <48j",
-        deltaTone: "danger",
-        deltaDirection: "down",
-        href: "/assignments",
-      },
-      {
-        id: "avg",
-        label: "Rata-rata Nilai",
-        value: "87.4",
-        delta: "+4.1 vs UTS",
-        deltaTone: "success",
-        deltaDirection: "up",
-        href: "/gpa",
-      },
-      {
-        id: "credits",
-        label: "SKS Ditempuh",
-        value: "84 SKS",
-        delta: "20 SKS aktif",
-        deltaTone: "marine",
-        deltaDirection: "up",
-        href: "/gpa",
-      },
-    ],
-    progressRail: [
-      { id: "wajib-fak", label: "Wajib Fakultas", percent: 24, color: "var(--brand-tertiary)" },
-      { id: "wajib-prodi", label: "Wajib Prodi", percent: 28, color: "var(--brand-primary)" },
-      { id: "semester-aktif", label: "Semester Berjalan", percent: 22, color: "var(--brand-secondary)" },
-    ],
-    chartTitle: "Tugas & Nilai per Minggu",
-    chartDelta: "+14% progres dibanding bulan lalu",
-    chartDeltaTone: "success",
-    defaultSelectedWeekIndex: 9,
-    weeklySeries: [
-      { id: "mg-1", label: "Mg 1", fullLabel: "Minggu 1 · Gasal 25/26", score: 34, tasksDone: 3, tasksTarget: 4, primaryColor: "secondary" },
-      { id: "mg-2", label: "Mg 2", fullLabel: "Minggu 2 · Gasal 25/26", score: 52, tasksDone: 5, tasksTarget: 5, primaryColor: "primary" },
-      { id: "mg-3", label: "Mg 3", fullLabel: "Minggu 3 · Gasal 25/26", score: 44, tasksDone: 4, tasksTarget: 5, primaryColor: "secondary" },
-      { id: "mg-4", label: "Mg 4", fullLabel: "Minggu 4 · Gasal 25/26", score: 48, tasksDone: 5, tasksTarget: 6, primaryColor: "primary" },
-      { id: "mg-5", label: "Mg 5", fullLabel: "Minggu 5 · Gasal 25/26", score: 60, tasksDone: 6, tasksTarget: 6, primaryColor: "secondary" },
-      { id: "mg-6", label: "Mg 6", fullLabel: "Minggu 6 · Gasal 25/26", score: 74, tasksDone: 8, tasksTarget: 8, primaryColor: "primary" },
-      { id: "mg-7", label: "Mg 7", fullLabel: "Minggu 7 · Gasal 25/26", score: 58, tasksDone: 6, tasksTarget: 7, primaryColor: "secondary" },
-      { id: "mg-8", label: "Mg 8", fullLabel: "Minggu 8 · Gasal 25/26", score: 68, tasksDone: 7, tasksTarget: 8, primaryColor: "primary" },
-      { id: "mg-9", label: "Mg 9", fullLabel: "Minggu 9 · Gasal 25/26", score: 78, tasksDone: 8, tasksTarget: 9, primaryColor: "secondary" },
-      { id: "mg-10", label: "Mg 10", fullLabel: "Minggu 10 · Gasal 25/26", score: 92, tasksDone: 11, tasksTarget: 11, primaryColor: "primary", stacked: true },
-      { id: "mg-11", label: "Mg 11", fullLabel: "Minggu 11 · Gasal 25/26", score: 66, tasksDone: 7, tasksTarget: 8, primaryColor: "secondary" },
-      { id: "mg-12", label: "Mg 12", fullLabel: "Minggu 12 · Jadwal UAS", score: 0, tasksDone: 0, tasksTarget: 4, primaryColor: "primary", isEmpty: true, note: "Jadwal UAS" },
-    ],
-    sceleHighlight: {
-      stagePills: [
-        { id: "tp3", text: "CSGE601020 · TP 3 dinilai 94", muted: true },
-        { id: "sync", text: "Sinkronisasi SCELE siap" },
-      ],
-      interactivePrompts: [
-        "Prediksi IPK aktif...",
-        "2 praktikum butuh submisi <48j",
-        "Sinkronisasi SIAK-NG terhubung",
-      ],
-      title: "Sinkronisasi SCELE Otomatis",
-      description:
-        "Tarik jadwal praktikum, kuis, dan pembaruan nilai dari portal SCELE dan SIAK-NG dalam satu layar.",
-      ctaLabel: "Kelola Integrasi LMS",
-      href: "/lms",
+export const CURRENT_SEMESTER_PREVIEW: DashboardSnapshot = {
+  semesterLabel: "Gasal 2025/2026",
+  subtitle:
+    "Fasilkom UI · Pantau progres tugas SCELE, distribusi nilai matkul, dan prediksi IPS semester aktif.",
+  metrics: [
+    {
+      id: "ips",
+      label: "IPS Prediksi",
+      value: "3.82",
+      delta: "+0.11 vs sem lalu",
+      deltaTone: "success",
+      deltaDirection: "up",
+      href: "/gpa",
     },
-    radialQuality: {
-      title: "Kualitas Nilai",
-      centerValue: "3.78",
-      centerCaption: "IPK Kumulatif",
-      segments: [
-        { id: "indeks-a", label: "Indeks A", percent: 64, color: "var(--brand-primary)" },
-        { id: "indeks-b", label: "Indeks B", percent: 24, color: "var(--brand-secondary)" },
-        { id: "berjalan", label: "Berjalan", percent: 12, color: "var(--brand-tertiary)" },
-      ],
+    {
+      id: "tasks",
+      label: "Tugas Aktif SCELE",
+      value: "5",
+      delta: "2 tenggat <48j",
+      deltaTone: "danger",
+      deltaDirection: "down",
+      href: "/assignments",
     },
-    coursePerformance: [
-      { id: "ddp2", code: "DDP 2", fullName: "Dasar-Dasar Pemrograman 2", percent: 92, color: COURSE_ARC_COLORS[0] },
-      { id: "sda", code: "SDA", fullName: "Struktur Data & Algoritma", percent: 86, color: COURSE_ARC_COLORS[1] },
-      { id: "basdat", code: "Basis Data", fullName: "Basis Data", percent: 81, color: COURSE_ARC_COLORS[2] },
+    {
+      id: "avg",
+      label: "Rata-rata Nilai",
+      value: "87.4",
+      delta: "+4.1 vs UTS",
+      deltaTone: "success",
+      deltaDirection: "up",
+      href: "/gpa",
+    },
+    {
+      id: "credits",
+      label: "SKS Semester Ini",
+      value: "20 SKS",
+      delta: "6 matkul aktif",
+      deltaTone: "marine",
+      deltaDirection: "up",
+      href: "/gpa",
+    },
+  ],
+  progressRail: [
+    {
+      id: "matkul-bernilai",
+      label: "Matkul Bernilai",
+      percent: 45,
+      color: "var(--brand-tertiary)",
+    },
+    {
+      id: "tugas-tuntas",
+      label: "Tugas Tuntas",
+      percent: 30,
+      color: "var(--brand-primary)",
+    },
+    {
+      id: "menuju-uas",
+      label: "Menuju UAS",
+      percent: 12,
+      color: "var(--brand-secondary)",
+    },
+  ],
+  chartTitle: "Tugas & Nilai per Minggu",
+  chartDelta: "+14% progres dibanding bulan lalu",
+  chartDeltaTone: "success",
+  defaultSelectedWeekIndex: 9,
+  weeklySeries: [
+    { id: "mg-1", label: "Mg 1", fullLabel: "Minggu 1 · Gasal 25/26", score: 34, tasksDone: 3, tasksTarget: 4, primaryColor: "secondary" },
+    { id: "mg-2", label: "Mg 2", fullLabel: "Minggu 2 · Gasal 25/26", score: 52, tasksDone: 5, tasksTarget: 5, primaryColor: "primary" },
+    { id: "mg-3", label: "Mg 3", fullLabel: "Minggu 3 · Gasal 25/26", score: 44, tasksDone: 4, tasksTarget: 5, primaryColor: "secondary" },
+    { id: "mg-4", label: "Mg 4", fullLabel: "Minggu 4 · Gasal 25/26", score: 48, tasksDone: 5, tasksTarget: 6, primaryColor: "primary" },
+    { id: "mg-5", label: "Mg 5", fullLabel: "Minggu 5 · Gasal 25/26", score: 60, tasksDone: 6, tasksTarget: 6, primaryColor: "secondary" },
+    { id: "mg-6", label: "Mg 6", fullLabel: "Minggu 6 · Gasal 25/26", score: 74, tasksDone: 8, tasksTarget: 8, primaryColor: "primary" },
+    { id: "mg-7", label: "Mg 7", fullLabel: "Minggu 7 · Gasal 25/26", score: 58, tasksDone: 6, tasksTarget: 7, primaryColor: "secondary" },
+    { id: "mg-8", label: "Mg 8", fullLabel: "Minggu 8 · Gasal 25/26", score: 68, tasksDone: 7, tasksTarget: 8, primaryColor: "primary" },
+    { id: "mg-9", label: "Mg 9", fullLabel: "Minggu 9 · Gasal 25/26", score: 78, tasksDone: 8, tasksTarget: 9, primaryColor: "secondary" },
+    { id: "mg-10", label: "Mg 10", fullLabel: "Minggu 10 · Gasal 25/26", score: 92, tasksDone: 11, tasksTarget: 11, primaryColor: "primary", stacked: true },
+    { id: "mg-11", label: "Mg 11", fullLabel: "Minggu 11 · Gasal 25/26", score: 66, tasksDone: 7, tasksTarget: 8, primaryColor: "secondary" },
+    { id: "mg-12", label: "Mg 12", fullLabel: "Minggu 12 · Jadwal UAS", score: 0, tasksDone: 0, tasksTarget: 4, primaryColor: "primary", isEmpty: true, note: "Jadwal UAS" },
+  ],
+  sceleHighlight: {
+    stagePills: [
+      { id: "tp3", text: "CSGE601020 · TP 3 dinilai 94", muted: true },
+      { id: "auto-sync", text: "Auto-sync SCELE tiap 30 mnt" },
     ],
-    assignmentStatus: {
-      completed: 14,
-      total: 18,
-      statusLabel: "Selesai",
-      caption: "4 tugas aktif menunggu submisi",
-    },
-    creditComposition: [
-      { id: "wajib-prodi", label: "Wajib Prodi", credits: 63, percent: 43.8, color: "var(--brand-primary)", highlightCallout: true },
-      { id: "wajib-fak", label: "Wajib Fakultas", credits: 28, percent: 19.4, color: "var(--brand-secondary)" },
-      { id: "pilihan", label: "Pilihan", credits: 17, percent: 11.8, color: "var(--brand-soft)" },
-      { id: "sisa", label: "Sisa SKS", credits: 36, percent: 25.0, color: "var(--brand-tertiary)", hatched: true },
+    interactivePrompts: [
+      "Prediksi IPS semester 3.82...",
+      "2 praktikum butuh submisi <48j",
+      "Auto-sync SCELE tiap 30 mnt aktif",
+    ],
+    title: "Sinkronisasi SCELE Otomatis",
+    description:
+      "Tarik mata kuliah semester aktif, tenggat tugas, dan pembaruan nilai gradebook SCELE secara berkala.",
+    ctaLabel: "Atur SCELE",
+    href: "/lms",
+  },
+  radialQuality: {
+    title: "Kualitas Nilai",
+    centerValue: "3.82",
+    centerCaption: "IPS Semester",
+    segments: [
+      { id: "indeks-a", label: "Indeks A", percent: 68, color: "var(--brand-primary)" },
+      { id: "indeks-b", label: "Indeks B", percent: 22, color: "var(--brand-secondary)" },
+      { id: "berjalan", label: "Berjalan", percent: 10, color: "var(--brand-tertiary)" },
     ],
   },
-  "genap-2024": {
-    semesterLabel: "Fasilkom UI · Genap 2024/2025",
-    subtitle: "Arsip performa semester genap untuk evaluasi progres menuju target lulus.",
-    metrics: [
-      {
-        id: "gpa",
-        label: "IP Semester",
-        value: "3.69",
-        delta: "+0.05 vs target",
-        deltaTone: "success",
-        deltaDirection: "up",
-        href: "/gpa",
-      },
-      {
-        id: "tasks",
-        label: "Tugas Aktif SCELE",
-        value: "0",
-        delta: "22/22 tuntas",
-        deltaTone: "success",
-        deltaDirection: "up",
-        href: "/assignments",
-      },
-      {
-        id: "avg",
-        label: "Rata-rata Nilai",
-        value: "83.3",
-        delta: "+2.6 vs semester 3",
-        deltaTone: "success",
-        deltaDirection: "up",
-        href: "/gpa",
-      },
-      {
-        id: "credits",
-        label: "SKS Ditempuh",
-        value: "64 SKS",
-        delta: "20 SKS lulus",
-        deltaTone: "marine",
-        deltaDirection: "up",
-        href: "/gpa",
-      },
-    ],
-    progressRail: [
-      { id: "wajib-fak", label: "Wajib Fakultas", percent: 22, color: "var(--brand-tertiary)" },
-      { id: "wajib-prodi", label: "Wajib Prodi", percent: 24, color: "var(--brand-primary)" },
-      { id: "semester-aktif", label: "Semester Selesai", percent: 18, color: "var(--brand-secondary)" },
-    ],
-    chartTitle: "Tugas & Nilai per Minggu",
-    chartDelta: "+9% konsistensi pengumpulan tepat waktu",
-    chartDeltaTone: "success",
-    defaultSelectedWeekIndex: 7,
-    weeklySeries: [
-      { id: "mg-1", label: "Mg 1", fullLabel: "Minggu 1 · Genap 24/25", score: 42, tasksDone: 4, tasksTarget: 4, primaryColor: "primary" },
-      { id: "mg-2", label: "Mg 2", fullLabel: "Minggu 2 · Genap 24/25", score: 56, tasksDone: 5, tasksTarget: 5, primaryColor: "secondary" },
-      { id: "mg-3", label: "Mg 3", fullLabel: "Minggu 3 · Genap 24/25", score: 62, tasksDone: 6, tasksTarget: 6, primaryColor: "primary" },
-      { id: "mg-4", label: "Mg 4", fullLabel: "Minggu 4 · Genap 24/25", score: 54, tasksDone: 5, tasksTarget: 5, primaryColor: "secondary" },
-      { id: "mg-5", label: "Mg 5", fullLabel: "Minggu 5 · Genap 24/25", score: 70, tasksDone: 7, tasksTarget: 7, primaryColor: "primary" },
-      { id: "mg-6", label: "Mg 6", fullLabel: "Minggu 6 · Genap 24/25", score: 64, tasksDone: 6, tasksTarget: 6, primaryColor: "secondary" },
-      { id: "mg-7", label: "Mg 7", fullLabel: "Minggu 7 · Genap 24/25", score: 76, tasksDone: 8, tasksTarget: 8, primaryColor: "primary" },
-      { id: "mg-8", label: "Mg 8", fullLabel: "Minggu 8 · Genap 24/25", score: 89, tasksDone: 10, tasksTarget: 10, primaryColor: "primary", stacked: true },
-      { id: "mg-9", label: "Mg 9", fullLabel: "Minggu 9 · Genap 24/25", score: 72, tasksDone: 7, tasksTarget: 7, primaryColor: "secondary" },
-      { id: "mg-10", label: "Mg 10", fullLabel: "Minggu 10 · Genap 24/25", score: 82, tasksDone: 8, tasksTarget: 8, primaryColor: "primary" },
-      { id: "mg-11", label: "Mg 11", fullLabel: "Minggu 11 · Genap 24/25", score: 85, tasksDone: 9, tasksTarget: 9, primaryColor: "secondary" },
-      { id: "mg-12", label: "Mg 12", fullLabel: "Minggu 12 · Evaluasi UAS", score: 79, tasksDone: 8, tasksTarget: 8, primaryColor: "primary" },
-    ],
-    sceleHighlight: {
-      stagePills: [
-        { id: "jarkom", text: "CSCE604123 · Lab 4 dinilai 94", muted: true },
-        { id: "arsip", text: "Arsip Genap 2024/2025 tersimpan" },
-      ],
-      interactivePrompts: [
-        "Semua nilai final tercatat",
-        "22 dari 22 tugas tuntas tepat waktu",
-        "Sinkronisasi SIAK-NG terarsip",
-      ],
-      title: "Sinkronisasi SCELE Otomatis",
-      description:
-        "Seluruh nilai akhir dan riwayat tugas semester Genap 2024/2025 sudah tercatat di arsip lokal.",
-      ctaLabel: "Kelola Integrasi LMS",
-      href: "/lms",
-    },
-    radialQuality: {
-      title: "Kualitas Nilai",
-      centerValue: "3.69",
-      centerCaption: "IP Semester",
-      segments: [
-        { id: "indeks-a", label: "Indeks A", percent: 58, color: "var(--brand-primary)" },
-        { id: "indeks-b", label: "Indeks B", percent: 34, color: "var(--brand-secondary)" },
-        { id: "berjalan", label: "Selesai", percent: 8, color: "var(--brand-tertiary)" },
-      ],
-    },
-    coursePerformance: [
-      { id: "jarkom", code: "Jarkom", fullName: "Jaringan Komputer", percent: 94, color: COURSE_ARC_COLORS[0] },
-      { id: "alin", code: "Alin", fullName: "Aljabar Linier", percent: 88, color: COURSE_ARC_COLORS[1] },
-      { id: "sisop", code: "Sisop", fullName: "Sistem Operasi", percent: 84, color: COURSE_ARC_COLORS[2] },
-    ],
-    assignmentStatus: {
-      completed: 22,
-      total: 22,
-      statusLabel: "Selesai",
-      caption: "Seluruh tugas semester genap selesai",
-    },
-    creditComposition: [
-      { id: "wajib-prodi", label: "Wajib Prodi", credits: 56, percent: 38.9, color: "var(--brand-primary)", highlightCallout: true },
-      { id: "wajib-fak", label: "Wajib Fakultas", credits: 28, percent: 19.4, color: "var(--brand-secondary)" },
-      { id: "pilihan", label: "Pilihan", credits: 10, percent: 6.9, color: "var(--brand-soft)" },
-      { id: "sisa", label: "Sisa SKS", credits: 50, percent: 34.8, color: "var(--brand-tertiary)", hatched: true },
-    ],
+  coursePerformance: [
+    { id: "ddp2", code: "DDP 2", fullName: "Dasar-Dasar Pemrograman 2", percent: 92, color: COURSE_ARC_COLORS[0] },
+    { id: "sda", code: "SDA", fullName: "Struktur Data & Algoritma", percent: 86, color: COURSE_ARC_COLORS[1] },
+    { id: "basdat", code: "Basis Data", fullName: "Basis Data", percent: 81, color: COURSE_ARC_COLORS[2] },
+  ],
+  assignmentStatus: {
+    completed: 14,
+    total: 19,
+    statusLabel: "Selesai",
+    caption: "5 tugas aktif menunggu submisi",
   },
+  creditComposition: [
+    { id: "wajib-prodi", label: "Wajib Prodi", credits: 12, percent: 60.0, color: "var(--brand-primary)", highlightCallout: true },
+    { id: "wajib-fak", label: "Wajib Fakultas", credits: 4, percent: 20.0, color: "var(--brand-secondary)" },
+    { id: "pilihan", label: "Pilihan", credits: 4, percent: 20.0, color: "var(--brand-tertiary)", hatched: true },
+  ],
 };
 
 export function buildLocalDashboardSnapshot(params: {
   courses: ReadonlyArray<Course>;
-  summary: { gpa: number; totalCredits: number; gradedCredits: number };
+  summary: GpaSummary;
+  activeSemesterLabel?: string | null;
   assignments: ReadonlyArray<Assignment>;
   lms: LmsStatusResponse | undefined;
 }): DashboardSnapshot {
-  const { courses, summary, assignments, lms } = params;
+  const { courses, summary, activeSemesterLabel, assignments, lms } = params;
+  const currentCourses = courses.filter((course) => course.isCurrentSemester);
   const activeAssignments = assignments.filter((a) => a.status !== "done");
   const doneAssignments = assignments.filter((a) => a.status === "done");
 
@@ -354,7 +257,7 @@ export function buildLocalDashboardSnapshot(params: {
     return Number.isFinite(ts) && ts >= now && ts <= in48Hours;
   }).length;
 
-  const numericScores = courses
+  const numericScores = currentCourses
     .map((c) => c.numericScore)
     .filter((s): s is number => s !== null && Number.isFinite(s));
   const avgScore =
@@ -365,7 +268,7 @@ export function buildLocalDashboardSnapshot(params: {
   let aCredits = 0;
   let bCredits = 0;
   let ongoingCredits = 0;
-  for (const c of courses) {
+  for (const c of currentCourses) {
     if (!c.letterGrade) {
       ongoingCredits += c.credits;
     } else if (c.letterGrade === "A" || c.letterGrade === "A-") {
@@ -376,10 +279,16 @@ export function buildLocalDashboardSnapshot(params: {
   }
 
   const totalCreditsSafe = Math.max(1, summary.totalCredits);
-  const aPct = courses.length > 0 ? Math.round((aCredits / totalCreditsSafe) * 100) : 0;
-  const bPct = courses.length > 0 ? Math.round((bCredits / totalCreditsSafe) * 100) : 0;
+  const aPct =
+    currentCourses.length > 0
+      ? Math.round((aCredits / totalCreditsSafe) * 100)
+      : 0;
+  const bPct =
+    currentCourses.length > 0
+      ? Math.round((bCredits / totalCreditsSafe) * 100)
+      : 0;
   const ongoingPct =
-    courses.length > 0 ? Math.max(0, 100 - aPct - bPct) : 0;
+    currentCourses.length > 0 ? Math.max(0, 100 - aPct - bPct) : 0;
 
   const gradedRatio =
     summary.totalCredits > 0
@@ -390,7 +299,7 @@ export function buildLocalDashboardSnapshot(params: {
       ? Math.round((doneAssignments.length / assignments.length) * 100)
       : 0;
 
-  const topCourses: CoursePerformanceItem[] = [...courses]
+  const topCourses: CoursePerformanceItem[] = [...currentCourses]
     .filter((c) => c.numericScore !== null || c.gradePoint !== null)
     .sort((x, y) => {
       const scoreX = x.numericScore ?? (x.gradePoint ?? 0) * 25;
@@ -410,50 +319,100 @@ export function buildLocalDashboardSnapshot(params: {
     topCourses.length > 0
       ? topCourses
       : [
-          { id: "empty-1", code: "Belum ada", fullName: "Tambah mata kuliah di Nilai & IPK", percent: 0, color: COURSE_ARC_COLORS[0] },
-          { id: "empty-2", code: "Data lokal", fullName: "Belum ada skor matkul", percent: 0, color: COURSE_ARC_COLORS[1] },
-          { id: "empty-3", code: "Kosong", fullName: "Belum ada skor matkul", percent: 0, color: COURSE_ARC_COLORS[2] },
+          {
+            id: "empty-1",
+            code: "Belum ada",
+            fullName: "Sinkronkan SCELE atau tambah matkul",
+            percent: 0,
+            color: COURSE_ARC_COLORS[0],
+          },
+          {
+            id: "empty-2",
+            code: "Semester ini",
+            fullName: "Belum ada skor matkul aktif",
+            percent: 0,
+            color: COURSE_ARC_COLORS[1],
+          },
+          {
+            id: "empty-3",
+            code: "Kosong",
+            fullName: "Belum ada skor matkul aktif",
+            percent: 0,
+            color: COURSE_ARC_COLORS[2],
+          },
         ];
 
-  const weeklySeries: WeeklyBarPoint[] = Array.from({ length: 12 }, (_, idx) => {
-    const course = courses[idx];
-    const score = course
-      ? Math.round(course.numericScore ?? (course.gradePoint ?? 0) * 25)
-      : 0;
-    const isEmpty = !course;
-    return {
-      id: `lokal-${idx + 1}`,
-      label: course ? (course.code || `MK ${idx + 1}`).slice(0, 6) : `Mg ${idx + 1}`,
-      fullLabel: course ? `${course.code ? `${course.code} · ` : ""}${course.name}` : `Slot ${idx + 1} · Belum ada data`,
-      score,
-      tasksDone: doneAssignments.length,
-      tasksTarget: Math.max(assignments.length, 1),
-      primaryColor: idx % 2 === 0 ? "primary" : "secondary",
-      isEmpty,
-      note: isEmpty ? "Belum ada mata kuliah" : undefined,
-    };
-  });
+  const weeklySeries: WeeklyBarPoint[] = Array.from(
+    { length: 12 },
+    (_, idx) => {
+      const course = currentCourses[idx];
+      const score = course
+        ? Math.round(course.numericScore ?? (course.gradePoint ?? 0) * 25)
+        : 0;
+      const isEmpty = !course;
+      return {
+        id: `lokal-${idx + 1}`,
+        label: course
+          ? (course.code || `MK ${idx + 1}`).slice(0, 6)
+          : `MK ${idx + 1}`,
+        fullLabel: course
+          ? `${course.code ? `${course.code} · ` : ""}${course.name}`
+          : `Slot ${idx + 1} · Belum ada mata kuliah`,
+        score,
+        tasksDone: doneAssignments.length,
+        tasksTarget: Math.max(assignments.length, 1),
+        primaryColor: idx % 2 === 0 ? "primary" : "secondary",
+        isEmpty,
+        note: isEmpty ? "Belum ada data" : undefined,
+      };
+    }
+  );
 
-  const targetTotalSks = 144;
-  const remainingSks = Math.max(0, targetTotalSks - summary.totalCredits);
-  const completedPct = Number(
-    ((summary.gradedCredits / targetTotalSks) * 100).toFixed(1)
-  );
-  const activeSksPct = Number(
-    ((ongoingCredits / targetTotalSks) * 100).toFixed(1)
-  );
-  const remainingPct = Math.max(
-    0,
-    Number((100 - completedPct - activeSksPct).toFixed(1))
-  );
+  const gradedPctOfSemester =
+    summary.totalCredits > 0
+      ? Number(((summary.gradedCredits / summary.totalCredits) * 100).toFixed(1))
+      : 0;
+  const ongoingPctOfSemester =
+    summary.totalCredits > 0
+      ? Math.max(0, Number((100 - gradedPctOfSemester).toFixed(1)))
+      : 0;
+
+  const creditComposition: CreditSliceItem[] =
+    summary.totalCredits > 0
+      ? [
+          {
+            id: "graded-sks",
+            label: "SKS Bernilai",
+            credits: summary.gradedCredits,
+            percent: gradedPctOfSemester,
+            color: "var(--brand-primary)",
+            highlightCallout: summary.gradedCredits > 0,
+          },
+          {
+            id: "ongoing-sks",
+            label: "Sedang Berjalan",
+            credits: ongoingCredits,
+            percent: ongoingPctOfSemester,
+            color: "var(--brand-tertiary)",
+            hatched: true,
+            highlightCallout: summary.gradedCredits === 0 && ongoingCredits > 0,
+          },
+        ]
+      : [];
+
+  const resolvedTerm =
+    activeSemesterLabel ?? lms?.activeSemesterLabel ?? "Semester Aktif";
+  const isSceleConnected = Boolean(lms?.connected);
 
   return {
-    semesterLabel: "Workspace Lokal · SQLite Aktif",
-    subtitle: "Data langsung dari basis data lokal dan integrasi LMS perangkat ini.",
+    semesterLabel: resolvedTerm,
+    subtitle: isSceleConnected
+      ? "Data langsung semester aktif dari basis data lokal dan sinkronisasi SCELE."
+      : "Mode Data Lokal aktif. Hubungkan akun SCELE untuk menarik matkul dan tugas semester berjalan.",
     metrics: [
       {
-        id: "gpa",
-        label: "IPK Tercatat",
+        id: "ips",
+        label: "IPS Semester",
         value: summary.gradedCredits > 0 ? summary.gpa.toFixed(2) : "0.00",
         delta:
           summary.gradedCredits > 0
@@ -465,14 +424,22 @@ export function buildLocalDashboardSnapshot(params: {
       },
       {
         id: "tasks",
-        label: "Tugas Aktif",
+        label: "Tugas Aktif SCELE",
         value: String(activeAssignments.length),
         delta:
           urgentCount > 0
             ? `${urgentCount} tenggat <48j`
-            : `${doneAssignments.length} tugas selesai`,
-        deltaTone: urgentCount > 0 ? "danger" : "success",
-        deltaDirection: urgentCount > 0 ? "down" : "up",
+            : assignments.length > 0
+              ? `${doneAssignments.length} tugas selesai`
+              : "Belum ada tugas",
+        deltaTone:
+          urgentCount > 0
+            ? "danger"
+            : assignments.length > 0
+              ? "success"
+              : "muted",
+        deltaDirection:
+          urgentCount > 0 ? "down" : assignments.length > 0 ? "up" : "neutral",
         href: "/assignments",
       },
       {
@@ -489,11 +456,11 @@ export function buildLocalDashboardSnapshot(params: {
       },
       {
         id: "credits",
-        label: "SKS Tercatat",
+        label: "SKS Semester Ini",
         value: `${summary.totalCredits} SKS`,
-        delta: `${courses.length} mata kuliah`,
-        deltaTone: courses.length > 0 ? "marine" : "muted",
-        deltaDirection: courses.length > 0 ? "up" : "neutral",
+        delta: `${currentCourses.length} matkul aktif`,
+        deltaTone: currentCourses.length > 0 ? "marine" : "muted",
+        deltaDirection: currentCourses.length > 0 ? "up" : "neutral",
         href: "/gpa",
       },
     ],
@@ -501,66 +468,91 @@ export function buildLocalDashboardSnapshot(params: {
       {
         id: "graded",
         label: "SKS Bernilai",
-        percent: Math.min(40, Math.round(gradedRatio * 0.4)),
+        percent: Math.min(45, Math.round(gradedRatio * 0.45)),
         color: "var(--brand-tertiary)",
       },
       {
         id: "tasks",
         label: "Tugas Selesai",
-        percent: Math.min(30, Math.round(taskRatio * 0.3)),
+        percent: Math.min(35, Math.round(taskRatio * 0.35)),
         color: "var(--brand-primary)",
       },
       {
         id: "lms",
-        label: "Koneksi LMS",
-        percent: lms?.connected ? 18 : 6,
+        label: "Koneksi SCELE",
+        percent: isSceleConnected ? 18 : 0,
         color: "var(--brand-secondary)",
       },
     ],
-    chartTitle: "Skor Mata Kuliah Lokal",
+    chartTitle: "Skor Matkul Semester Ini",
     chartDelta:
-      courses.length > 0
-        ? `${courses.length} matkul aktif di workspace lokal`
-        : "Tambahkan matkul di Nilai & IPK untuk melihat grafik",
-    chartDeltaTone: courses.length > 0 ? "success" : "danger",
+      currentCourses.length > 0
+        ? `${currentCourses.length} matkul aktif tercatat di ${resolvedTerm}`
+        : isSceleConnected
+          ? "Jalankan sinkronisasi untuk menarik matkul semester ini"
+          : "Hubungkan SCELE atau tambah matkul di Nilai & IPK",
+    chartDeltaTone: currentCourses.length > 0 ? "success" : "danger",
     defaultSelectedWeekIndex: 0,
     weeklySeries,
     sceleHighlight: {
       stagePills: [
         {
           id: "lms-provider",
-          text: lms?.connected && lms.provider
-            ? `Adapter ${lms.provider} aktif`
-            : "Adapter LMS belum terhubung",
+          text: isSceleConnected
+            ? resolvedTerm
+            : "SCELE belum tersinkronisasi",
           muted: true,
         },
         {
           id: "lms-count",
-          text: `${assignments.length} tugas tersimpan lokal`,
+          text: isSceleConnected
+            ? `${assignments.length} tugas · ${currentCourses.length} matkul aktif`
+            : "Hubungkan akun di Integrasi LMS",
         },
       ],
-      interactivePrompts: [
-        lms?.connected
-          ? "Sinkronisasi LMS siap dijalankan"
-          : "Hubungkan SCELE / Moodle di Integrasi LMS",
-        `${activeAssignments.length} tugas aktif dipantau`,
-        `${courses.length} mata kuliah tersimpan`,
-      ],
-      title: lms?.connected ? "Sinkronisasi LMS Terhubung" : "Siapkan Integrasi LMS",
+      interactivePrompts: isSceleConnected
+        ? [
+            "Sinkronisasi SCELE siap dijalankan",
+            `${activeAssignments.length} tugas aktif dipantau`,
+            `${currentCourses.length} matkul semester aktif`,
+          ]
+        : [
+            "Hubungkan akun SCELE Fasilkom UI",
+            "Tarik matkul & deadline otomatis",
+            "Password tidak pernah disimpan",
+          ],
+      title: isSceleConnected
+        ? "Auto-Sync SCELE Aktif"
+        : "Hubungkan Akun SCELE",
       description: lms?.note
         ? lms.note
-        : "Atur adapter LMS kampus agar tugas dan nilai masuk otomatis ke workspace lokal.",
-      ctaLabel: "Buka Integrasi LMS",
+        : "Sinkronkan mata kuliah semester aktif, tenggat tugas, dan nilai gradebook langsung dari scele.cs.ui.ac.id.",
+      ctaLabel: "Atur SCELE",
       href: "/lms",
     },
     radialQuality: {
       title: "Kualitas Nilai",
       centerValue: summary.gradedCredits > 0 ? summary.gpa.toFixed(2) : "0.00",
-      centerCaption: "IPK Lokal",
+      centerCaption: "IPS Semester",
       segments: [
-        { id: "indeks-a", label: "Indeks A", percent: aPct, color: "var(--brand-primary)" },
-        { id: "indeks-b", label: "Indeks B", percent: bPct, color: "var(--brand-secondary)" },
-        { id: "berjalan", label: "Berjalan", percent: ongoingPct, color: "var(--brand-tertiary)" },
+        {
+          id: "indeks-a",
+          label: "Indeks A",
+          percent: aPct,
+          color: "var(--brand-primary)",
+        },
+        {
+          id: "indeks-b",
+          label: "Indeks B",
+          percent: bPct,
+          color: "var(--brand-secondary)",
+        },
+        {
+          id: "berjalan",
+          label: "Berjalan",
+          percent: ongoingPct,
+          color: "var(--brand-tertiary)",
+        },
       ],
     },
     coursePerformance: fallbackCourses,
@@ -573,32 +565,6 @@ export function buildLocalDashboardSnapshot(params: {
           ? "Belum ada tugas lokal tercatat"
           : `${activeAssignments.length} tugas masih aktif`,
     },
-    creditComposition: [
-      {
-        id: "graded-sks",
-        label: "SKS Bernilai",
-        credits: summary.gradedCredits,
-        percent: completedPct,
-        color: "var(--brand-primary)",
-        highlightCallout: summary.gradedCredits > 0,
-      },
-      {
-        id: "active-sks",
-        label: "Sedang Diambil",
-        credits: ongoingCredits,
-        percent: activeSksPct,
-        color: "var(--brand-secondary)",
-        highlightCallout: summary.gradedCredits === 0 && ongoingCredits > 0,
-      },
-      {
-        id: "target-gap",
-        label: "Target Lulus 144",
-        credits: remainingSks,
-        percent: remainingPct,
-        color: "var(--brand-tertiary)",
-        hatched: true,
-        highlightCallout: summary.gradedCredits === 0 && ongoingCredits === 0,
-      },
-    ],
+    creditComposition,
   };
 }

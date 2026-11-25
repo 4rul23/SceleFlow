@@ -5,6 +5,8 @@ export interface SyncedCourseRecord {
   code: string;
   name: string;
   semester: number;
+  semesterLabel: string | null;
+  isCurrentSemester: boolean;
   credits: number;
   numericScore: number | null;
 }
@@ -20,6 +22,7 @@ export interface SyncedAssignmentRecord {
 }
 
 export interface LmsSyncResult {
+  activeSemesterLabel: string | null;
   courses: SyncedCourseRecord[];
   assignments: SyncedAssignmentRecord[];
   syncedAt: number;
@@ -35,5 +38,6 @@ export interface LmsAdapter {
   fetchSyncData(config: {
     baseUrl: string;
     token?: string;
+    userId?: number;
   }): Promise<LmsSyncResult>;
 }

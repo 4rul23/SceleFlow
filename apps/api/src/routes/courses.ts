@@ -9,18 +9,41 @@ import { zValidator } from "@hono/zod-validator";
 import { asc, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "../db";
-import { courses } from "../db/schema";
+import { courses, lmsConnections } from "../db/schema";
 
 export const coursesRoute = new Hono()
   .get("/", async (c) => {
-    const rows = await db
-      .select()
-      .from(courses)
-      .orderBy(asc(courses.semester), desc(courses.updatedAt));
+    const rawScope = c.req.query("scope");
+    if (rawScope && rawScope !== "current" && rawScope !== "all") {
+      return c.json({ error: "Parameter scope harus 'current' atau 'all'" }, 400);
+    }
+    const scope = rawScope === "current" ? "current" : "all";
+
+    const [allRows, connectionRows] = await Promise.all([
+      db
+        .select()
+        .from(courses)
+        .orderBy(asc(courses.semester), desc(courses.updatedAt)),
+      db.select().from(lmsConnections).limit(1),
+    ]);
+
+    const currentRows = allRows.filter((row) => row.isCurrentSemester);
+    const currentSemesterSummary = calculateGpa(currentRows);
+    const allTimeSummary = calculateGpa(allRows);
+
+    const activeSemesterLabel =
+      connectionRows[0]?.activeSemesterLabel ??
+      currentRows.find((row) => row.semesterLabel)?.semesterLabel ??
+      null;
+
+    const visibleCourses = scope === "current" ? currentRows : allRows;
 
     return c.json({
-      courses: rows,
-      summary: calculateGpa(rows),
+      courses: visibleCourses,
+      summary: scope === "current" ? currentSemesterSummary : allTimeSummary,
+      activeSemesterLabel,
+      currentSemesterSummary,
+      allTimeSummary,
     });
   })
   .post("/", zValidator("json", createCourseSchema), async (c) => {
@@ -37,6 +60,8 @@ export const coursesRoute = new Hono()
         code: body.code,
         name: body.name,
         semester: body.semester,
+        semesterLabel: body.semesterLabel ?? null,
+        isCurrentSemester: body.isCurrentSemester ?? true,
         credits: body.credits,
         numericScore: grade.numericScore,
         letterGrade: grade.letterGrade,
@@ -83,6 +108,12 @@ export const coursesRoute = new Hono()
         code: body.code ?? existing.code,
         name: body.name ?? existing.name,
         semester: body.semester ?? existing.semester,
+        semesterLabel:
+          body.semesterLabel !== undefined
+            ? body.semesterLabel
+            : existing.semesterLabel,
+        isCurrentSemester:
+          body.isCurrentSemester ?? existing.isCurrentSemester,
         credits: body.credits ?? existing.credits,
         numericScore: grade.numericScore,
         letterGrade: grade.letterGrade,

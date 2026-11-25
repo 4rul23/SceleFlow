@@ -1,3 +1,4 @@
+import type { LmsStatusResponse } from "@ddp/shared";
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
@@ -6,6 +7,9 @@ import { cn } from "@/lib/utils";
 
 interface SceleHighlightCardProps {
   data: SceleHighlightData;
+  lmsStatus?: LmsStatusResponse;
+  onSyncNow?: () => void;
+  isSyncing?: boolean;
 }
 
 interface PixelSquareSpec {
@@ -80,6 +84,31 @@ function getPixelFill(tone: PixelSquareSpec["tone"]) {
   return "#FFFFFF";
 }
 
+function formatLastSynced(lastSyncedAt: number | null): string {
+  if (!lastSyncedAt || !Number.isFinite(lastSyncedAt)) {
+    return "Belum disinkronkan";
+  }
+
+  const diffSeconds = Math.max(0, Math.floor((Date.now() - lastSyncedAt) / 1000));
+  if (diffSeconds < 60) {
+    return "Baru saja";
+  }
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  if (diffMinutes < 60) {
+    return `${diffMinutes} mnt lalu`;
+  }
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) {
+    return `${diffHours} jam lalu`;
+  }
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(lastSyncedAt));
+}
+
 function PixelMosaicCluster({
   squares,
   width,
@@ -139,6 +168,33 @@ function SparkSyncIcon() {
   );
 }
 
+function RefreshSyncIcon({ spinning }: { spinning: boolean }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+      className={cn(spinning && "animate-spin motion-reduce:animate-none")}
+    >
+      <path
+        d="M13.25 8a5.25 5.25 0 1 1-1.38-3.55"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+      <path
+        d="M13.5 2.5v2.75H10.75"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function SendArrowIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -174,17 +230,58 @@ function ArrowUpRightIcon() {
   );
 }
 
-export function SceleHighlightCard({ data }: SceleHighlightCardProps) {
+export function SceleHighlightCard({
+  data,
+  lmsStatus,
+  onSyncNow,
+  isSyncing = false,
+}: SceleHighlightCardProps) {
   const shouldReduceMotion = useReducedMotion();
   const [promptIndex, setPromptIndex] = useState(0);
   const [isStageHovered, setIsStageHovered] = useState(false);
+
+  const isConnected = Boolean(lmsStatus?.connected);
+  const intervalLabel =
+    lmsStatus && lmsStatus.autoSyncIntervalMinutes > 0
+      ? `Auto-sync tiap ${lmsStatus.autoSyncIntervalMinutes} mnt`
+      : "Sinkron manual";
+
+  const stagePills = isConnected && lmsStatus
+    ? [
+        {
+          id: "live-semester",
+          text: lmsStatus.activeSemesterLabel || "Semester aktif terdeteksi",
+          muted: true,
+        },
+        {
+          id: "live-schedule",
+          text: intervalLabel,
+          muted: false,
+        },
+      ]
+    : data.stagePills;
+
   const activePrompt =
     data.interactivePrompts[promptIndex % data.interactivePrompts.length] ??
-    "Prediksi IPK aktif...";
+    "Prediksi IPS aktif...";
+
+  const cardTitle = isConnected
+    ? lmsStatus?.lastError
+      ? "Periksa Koneksi SCELE"
+      : "Auto-Sync SCELE Aktif"
+    : data.title;
+
+  const cardDescription = isConnected && lmsStatus
+    ? lmsStatus.lastError
+      ? lmsStatus.lastError
+      : lmsStatus.username
+        ? `Terhubung sebagai ${lmsStatus.fullName || lmsStatus.username}. Sinkron: ${formatLastSynced(lmsStatus.lastSyncedAt)}.`
+        : data.description
+    : data.description;
 
   return (
     <section
-      aria-label={data.title}
+      aria-label={cardTitle}
       className="card-studio flex flex-col justify-between p-4 sm:p-5"
     >
       <div
@@ -221,7 +318,7 @@ export function SceleHighlightCard({ data }: SceleHighlightCardProps) {
         />
 
         <div className="relative flex flex-col items-end gap-2">
-          {data.stagePills.map((pill, idx) => (
+          {stagePills.map((pill, idx) => (
             <motion.div
               key={pill.id}
               initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
@@ -257,58 +354,81 @@ export function SceleHighlightCard({ data }: SceleHighlightCardProps) {
           }
           className="relative mt-3.5 flex items-center gap-2"
         >
-          <button
-            type="button"
-            onClick={() =>
-              setPromptIndex((prev) => (prev + 1) % data.interactivePrompts.length)
-            }
-            aria-label="Ganti status pratinjau sinkronisasi SCELE"
-            className="flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-full border border-[var(--brand-primary)]/25 bg-[var(--surface)] px-3.5 py-2 text-left text-[13px] font-medium text-[var(--text)] shadow-[0_4px_16px_rgba(37,99,235,0.14)] transition-[border-color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[var(--brand-primary)]/55 active:scale-[0.99] motion-reduce:transition-none dark:border-[#3B82F6]/35 dark:bg-[#1B253B]"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--brand-aura)]/65">
-                <SparkSyncIcon />
+          {isConnected && lmsStatus ? (
+            <div className="flex w-full items-center justify-between gap-2 rounded-full border border-[var(--brand-primary)]/25 bg-[var(--surface)] py-1.5 pr-1.5 pl-3 shadow-[0_4px_16px_rgba(37,99,235,0.14)] dark:border-[#3B82F6]/35 dark:bg-[#1B253B]">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--brand-aura)]/65">
+                  <SparkSyncIcon />
+                </span>
+                <span className="truncate text-[13px] font-medium text-[var(--text)]">
+                  {formatLastSynced(lmsStatus.lastSyncedAt)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onSyncNow}
+                disabled={isSyncing || !onSyncNow}
+                aria-label="Sinkronkan SCELE sekarang"
+                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--brand-primary)] px-3 text-[13px] font-medium text-white transition-opacity duration-150 hover:opacity-92 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
+              >
+                <RefreshSyncIcon spinning={isSyncing && !shouldReduceMotion} />
+                <span>{isSyncing ? "Sinkron..." : "Sync"}</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() =>
+                setPromptIndex((prev) => (prev + 1) % data.interactivePrompts.length)
+              }
+              aria-label="Ganti status pratinjau sinkronisasi SCELE"
+              className="flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-full border border-[var(--brand-primary)]/25 bg-[var(--surface)] px-3.5 py-2 text-left text-[13px] font-medium text-[var(--text)] shadow-[0_4px_16px_rgba(37,99,235,0.14)] transition-[border-color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[var(--brand-primary)]/55 active:scale-[0.99] motion-reduce:transition-none dark:border-[#3B82F6]/35 dark:bg-[#1B253B]"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--brand-aura)]/65">
+                  <SparkSyncIcon />
+                </span>
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span
+                    key={activePrompt}
+                    initial={shouldReduceMotion ? false : { opacity: 0, y: 3 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={shouldReduceMotion ? undefined : { opacity: 0, y: -3 }}
+                    transition={
+                      shouldReduceMotion
+                        ? { duration: 0 }
+                        : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }
+                    }
+                    className="truncate"
+                  >
+                    {activePrompt}
+                  </motion.span>
+                </AnimatePresence>
               </span>
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.span
-                  key={activePrompt}
-                  initial={shouldReduceMotion ? false : { opacity: 0, y: 3 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={shouldReduceMotion ? undefined : { opacity: 0, y: -3 }}
-                  transition={
-                    shouldReduceMotion
-                      ? { duration: 0 }
-                      : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }
-                  }
-                  className="truncate"
-                >
-                  {activePrompt}
-                </motion.span>
-              </AnimatePresence>
-            </span>
-            <span className="shrink-0 text-[var(--brand-primary)]">
-              <SendArrowIcon />
-            </span>
-          </button>
+              <span className="shrink-0 text-[var(--brand-primary)]">
+                <SendArrowIcon />
+              </span>
+            </button>
+          )}
         </motion.div>
       </div>
 
-      <div className="mt-4 flex items-start justify-between gap-3">
-        <div>
+      <div className="mt-4">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--text)]">
-            {data.title}
+            {cardTitle}
           </h2>
-          <p className="mt-1 text-[13px] leading-relaxed text-[var(--text-muted)]">
-            {data.description}
-          </p>
+          <Link
+            to={data.href}
+            className="group inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--text)] transition-[background-color,border-color,color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
+          >
+            <span>{data.ctaLabel}</span>
+            <ArrowUpRightIcon />
+          </Link>
         </div>
-        <Link
-          to={data.href}
-          aria-label={data.ctaLabel}
-          className="group mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
-        >
-          <ArrowUpRightIcon />
-        </Link>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
+          {cardDescription}
+        </p>
       </div>
     </section>
   );

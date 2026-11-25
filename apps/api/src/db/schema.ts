@@ -6,6 +6,10 @@ export const courses = sqliteTable("courses", {
   code: text("code").notNull().default(""),
   name: text("name").notNull(),
   semester: integer("semester").notNull().default(1),
+  semesterLabel: text("semester_label"),
+  isCurrentSemester: integer("is_current_semester", { mode: "boolean" })
+    .notNull()
+    .default(true),
   credits: integer("credits").notNull(),
   numericScore: real("numeric_score"),
   letterGrade: text("letter_grade").$type<LetterGrade>(),
@@ -42,7 +46,16 @@ export const lmsConnections = sqliteTable("lms_connections", {
     enum: ["moodle", "canvas", "google_classroom", "custom"],
   }).notNull(),
   baseUrl: text("base_url").notNull(),
+  username: text("username"),
+  fullName: text("full_name"),
+  lmsUserId: integer("lms_user_id"),
+  token: text("token"),
+  autoSyncIntervalMinutes: integer("auto_sync_interval_minutes")
+    .notNull()
+    .default(30),
+  activeSemesterLabel: text("active_semester_label"),
   lastSyncedAt: integer("last_synced_at"),
+  lastError: text("last_error"),
   status: text("status", { enum: ["disconnected", "connected", "error"] })
     .notNull()
     .default("disconnected"),

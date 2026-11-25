@@ -13,7 +13,7 @@ import { PixelDitherBackdrop } from "@/components/dashboard/PixelDitherBackdrop"
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-type NavRoute = "/" | "/assignments" | "/gpa" | "/lms";
+type NavRoute = "/" | "/all-time" | "/assignments" | "/gpa" | "/lms";
 
 interface NavItem {
   to: NavRoute;
@@ -126,6 +126,30 @@ const NAV_ITEMS: NavItem[] = [
         <rect x="11.25" y="2.75" width="6" height="6" rx="1.6" fill="currentColor" />
         <rect x="2.75" y="11.25" width="6" height="6" rx="1.6" fill="currentColor" />
         <rect x="11.25" y="11.25" width="6" height="6" rx="1.6" fill="currentColor" />
+      </svg>
+    ),
+  },
+  {
+    to: "/all-time",
+    label: "All-Time",
+    icon: (className) => (
+      <svg
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={cn("h-[17px] w-[17px] shrink-0", className)}
+      >
+        <path d="M3.5 15.5h13" />
+        <path d="M5.5 12V9.5" />
+        <path d="M10 12V6.5" />
+        <path d="M14.5 12V4.5" />
+        <circle cx="5.5" cy="9.5" r="1.1" fill="currentColor" stroke="none" />
+        <circle cx="10" cy="6.5" r="1.1" fill="currentColor" stroke="none" />
+        <circle cx="14.5" cy="4.5" r="1.1" fill="currentColor" stroke="none" />
       </svg>
     ),
   },
@@ -406,7 +430,7 @@ function RootLayout() {
 
         <header className="relative z-20 mx-auto w-full max-w-[1440px] px-4 pt-4 pb-2 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-4 xl:gap-7">
+            <div className="flex min-w-0 items-center gap-3 xl:gap-6">
               <Link
                 to="/"
                 className="inline-flex shrink-0 items-center rounded-full pr-1 transition-opacity duration-200 hover:opacity-90"
@@ -416,7 +440,7 @@ function RootLayout() {
 
               <nav
                 aria-label="Navigasi utama"
-                className="hidden items-center gap-1.5 lg:flex"
+                className="hidden items-center gap-1 xl:gap-1.5 lg:flex"
               >
                 {NAV_ITEMS.map((item) => {
                   const active = isRouteActive(item.to);
@@ -425,7 +449,7 @@ function RootLayout() {
                       key={item.to}
                       to={item.to}
                       className={cn(
-                        "relative inline-flex h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-[var(--surface)] px-4 text-[13.5px] transition-[color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                        "relative inline-flex h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-[var(--surface)] px-3 xl:px-4 text-[13px] xl:text-[13.5px] transition-[color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
                         active
                           ? "font-semibold text-[var(--accent-fg)]"
                           : "font-medium text-[var(--text-muted)] shadow-[0_1px_2px_rgba(17,18,22,0.04)] hover:text-[var(--text)] hover:shadow-[0_4px_12px_rgba(17,18,22,0.06)]"
@@ -458,7 +482,7 @@ function RootLayout() {
                 <form
                   onSubmit={handleSearchSubmit}
                   role="search"
-                  className="flex h-[42px] w-48 items-center gap-2 rounded-full border border-transparent bg-[var(--surface)] px-3.5 shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand-primary)] xl:w-64"
+                  className="flex h-[42px] w-40 items-center gap-2 rounded-full border border-transparent bg-[var(--surface)] px-3.5 shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand-primary)] xl:w-60"
                 >
                   <svg
                     viewBox="0 0 20 20"
@@ -713,6 +737,25 @@ function RootLayout() {
                       </div>
                       <div className="my-2 h-px bg-[var(--border)]" />
                       <div className="space-y-1">
+                        <Link
+                          to="/all-time"
+                          onClick={() => setProfileOpen(false)}
+                          className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13.5px] font-medium text-[var(--text)] transition-colors duration-150 hover:bg-[var(--surface-muted)]"
+                        >
+                          <span>Statistik All-Time</span>
+                          <svg
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.75"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                            className="h-3.5 w-3.5 text-[var(--text-muted)]"
+                          >
+                            <path d="M5 11L11 5M6 5h5v5" />
+                          </svg>
+                        </Link>
                         <Link
                           to="/gpa"
                           onClick={() => setProfileOpen(false)}
