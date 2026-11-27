@@ -11,7 +11,6 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const AUTH_ERROR_CODES = new Set([
   "invalidtoken",
   "invalidtokenexpired",
-  "accessexception",
   "servicenotavailable",
 ]);
 
@@ -158,11 +157,65 @@ export function flattenMoodleParams(
   return target;
 }
 
-interface ParsedAcademicTerm {
+export interface ParsedAcademicTerm {
   label: string;
   startYear: number;
   order: number;
   sortRank: number;
+}
+
+export function parseEntryYearFromNpm(
+  npm: string | null | undefined
+): number | null {
+  if (!npm) return null;
+  const match = npm.trim().match(/^(\d{2})\d{8}$/);
+  if (!match?.[1]) return null;
+  const year = 2000 + Number(match[1]);
+  return year >= 2005 && year <= 2040 ? year : null;
+}
+
+const PRE_SEMESTER_PATTERNS: ReadonlyArray<RegExp> = [
+  /\bmath\s*101\b/i,
+  /\bmatrikulasi\b/i,
+  /\bpra[- ]?(kuliah|semester|kalkulus)\b/i,
+  /\b(psaf|okk|pmb|orientasi)\b/i,
+  /\bddp\s*0\b/i,
+];
+
+const STANDARD_FASILKOM_SEM1_CODE_PATTERN =
+  /^(CSGE601020|CSGE601010|CSCM601150|CSGE601011|CSGE601012|CSIM601100|UIGE6000\d{2})$/i;
+
+const STANDARD_FASILKOM_SEM1_NAME_PATTERNS: ReadonlyArray<RegExp> = [
+  /dasar[- ]?dasar\s+pemrograman\s*1\b|\bddp\s*1\b/i,
+  /matematika\s+diskr[ei]t\s*1\b|\bmatdis\s*1\b|\bmd\s*1\b/i,
+  /pengantar\s+sistem\s+di[gj]ital\b|\bpsd\b/i,
+  /\bkalkulus\s*1\b/i,
+  /\bmpkt\b|pengembangan\s+karakter|bahasa\s+inggris|bahasa\s+indonesia|\bagama\b|pancasila|kewarganegaraan|academic\s+english/i,
+  /pengantar\s+sistem\s+informasi|dasar[- ]?dasar\s+sistem\s+informasi|manajemen\s*(?:&|dan)\s*bisnis|pengantar\s+bisnis/i,
+];
+
+export function isPreSemesterNonCreditCourse(
+  name: string,
+  code: string
+): boolean {
+  const combined = `${code} ${name}`.trim();
+  return PRE_SEMESTER_PATTERNS.some((pattern) => pattern.test(combined));
+}
+
+export function isStandardFasilkomSemester1Course(
+  name: string,
+  code: string
+): boolean {
+  const trimmedCode = code.trim();
+  if (
+    trimmedCode.toUpperCase() === "PSD" ||
+    STANDARD_FASILKOM_SEM1_CODE_PATTERN.test(trimmedCode)
+  ) {
+    return true;
+  }
+  return STANDARD_FASILKOM_SEM1_NAME_PATTERNS.some((pattern) =>
+    pattern.test(name)
+  );
 }
 
 const TERM_ORDER: Record<string, { canonical: string; order: number }> = {
@@ -172,7 +225,7 @@ const TERM_ORDER: Record<string, { canonical: string; order: number }> = {
   pendek: { canonical: "Pendek", order: 3 },
 };
 
-function parseAcademicTerm(text: string): ParsedAcademicTerm | null {
+export function parseAcademicTerm(text: string): ParsedAcademicTerm | null {
   const normalized = text.trim();
   if (!normalized) return null;
 
@@ -283,6 +336,7 @@ export interface TaggedSemesterCourse<T extends MoodleCourseRaw = MoodleCourseRa
   semesterLabel: string | null;
   isCurrentSemester: boolean;
   termRank: number | null;
+  parsedTerm: ParsedAcademicTerm | null;
 }
 
 export function detectCurrentSemester<T extends MoodleCourseRaw>(
@@ -353,6 +407,7 @@ export function detectCurrentSemester<T extends MoodleCourseRaw>(
         semesterLabel: item.semesterLabel,
         isCurrentSemester: item.parsedTerm?.label === bestTerm.label,
         termRank: item.parsedTerm?.sortRank ?? null,
+        parsedTerm: item.parsedTerm,
       })),
     };
   }
@@ -367,6 +422,7 @@ export function detectCurrentSemester<T extends MoodleCourseRaw>(
         semesterLabel: item.semesterLabel,
         isCurrentSemester: activeIds.has(item.course.id),
         termRank: null,
+        parsedTerm: item.parsedTerm,
       })),
     };
   }
@@ -390,30 +446,77 @@ export function detectCurrentSemester<T extends MoodleCourseRaw>(
       semesterLabel: item.semesterLabel,
       isCurrentSemester: newestIds.has(item.course.id),
       termRank: null,
+      parsedTerm: item.parsedTerm,
     })),
   };
 }
 
-function extractCourseCode(course: MoodleCourseRaw): string {
+const TERM_CODE_PATTERN = /^(GSL|GNP|PDK|SEM)\d{4}$/i;
+const SHORTNAME_COURSE_CODE_PATTERN =
+  /^\d{4}-(?:GSL|GNP|PDK)-([A-Z0-9_-]+)$/i;
+
+export function extractCourseCode(course: MoodleCourseRaw): string {
+  const shortname = (course.shortname ?? "").trim();
+  if (shortname) {
+    const shortMatch = shortname.match(SHORTNAME_COURSE_CODE_PATTERN);
+    if (shortMatch?.[1]) {
+      return shortMatch[1].toUpperCase().slice(0, 32);
+    }
+  }
+
   const sources = [
-    course.shortname ?? "",
+    shortname,
     course.fullname ?? "",
     course.displayname ?? "",
   ];
   for (const text of sources) {
-    const match = text.match(/\b([A-Z]{2,6}\d{4,6})\b/);
-    if (match?.[1]) {
-      return match[1].slice(0, 32);
+    for (const match of text.matchAll(/\b([A-Z]{2,6}\d{4,6})\b/g)) {
+      const candidate = match[1];
+      if (candidate && !TERM_CODE_PATTERN.test(candidate)) {
+        return candidate.slice(0, 32);
+      }
     }
   }
-  return (course.shortname ?? "").trim().slice(0, 32);
+  return "";
 }
 
-function cleanCourseName(course: MoodleCourseRaw): string {
-  const raw = (course.fullname || course.displayname || course.shortname || "")
+export function decodeHtmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&nbsp;/gi, " ");
+}
+
+export function cleanAssignmentTitle(
+  raw: string | null | undefined,
+  fallback = "Tugas SCELE"
+): string {
+  const cleaned = decodeHtmlEntities(raw || "")
     .replace(/\s+/g, " ")
     .trim();
-  return (raw || `Course ${course.id}`).slice(0, 160);
+  return (cleaned || fallback).slice(0, 200);
+}
+
+export function cleanCourseName(course: MoodleCourseRaw): string {
+  const rawSource =
+    course.fullname || course.displayname || course.shortname || "";
+  const decoded = decodeHtmlEntities(rawSource)
+    .replace(/^\s*(?:\[(?:Reg|KI|Par|Ext)\]\s*)+/i, "")
+    .replace(
+      /(?:^|\s)\d{4}(?:\s*[-–/]\s*\d{4})?\s*[-–/]?\s*(?:Semester\s+)?(?:Gasal|Ganjil|Genap|Pendek)\b/gi,
+      " "
+    )
+    .replace(
+      /(?:^|\s)(?:Semester\s+)?(?:Gasal|Ganjil|Genap|Pendek)\s+\d{4}(?:\s*[-–/]\s*\d{4})?\b/gi,
+      " "
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return (decoded || `Course ${course.id}`).slice(0, 160);
 }
 
 function extractCourseNumericScore(
@@ -626,6 +729,38 @@ export class SceleAdapter implements LmsAdapter {
     };
   }
 
+  /**
+   * Verifies a user-supplied Moodle Web Services token against `core_webservice_get_site_info`.
+   */
+  async loginWithToken(input: {
+    baseUrl: string;
+    token: string;
+  }): Promise<SceleLoginResult> {
+    const baseUrl = normalizeSceleBaseUrl(input.baseUrl);
+    const token = input.token.trim();
+
+    const siteInfo = await callMoodleWs<MoodleSiteInfoRaw>(
+      baseUrl,
+      token,
+      "core_webservice_get_site_info"
+    );
+
+    if (!siteInfo.userid) {
+      throw new SceleAuthError(
+        "Token SCELE tidak valid atau kedaluwarsa.",
+        "invalidtoken"
+      );
+    }
+
+    return {
+      token,
+      userId: siteInfo.userid,
+      username: siteInfo.username || "mahasiswa",
+      fullName: siteInfo.fullname || siteInfo.username || "Mahasiswa UI",
+      baseUrl,
+    };
+  }
+
   async testConnection(config: {
     baseUrl: string;
     token?: string;
@@ -647,6 +782,7 @@ export class SceleAdapter implements LmsAdapter {
     baseUrl: string;
     token?: string;
     userId?: number;
+    entryYear?: number | null;
   }): Promise<LmsSyncResult> {
     if (!config.token) {
       throw new SceleAuthError(
@@ -719,13 +855,62 @@ export class SceleAdapter implements LmsAdapter {
       rankToSemesterNumber.set(rank, Math.min(14, idx + 1));
     });
 
-    const activeCourseTags = detected.courses.filter(
-      (item) => item.isCurrentSemester
+    const resolvedCourses = detected.courses.map((item) => {
+      let semester = 1;
+      let isCurrentSemester = item.isCurrentSemester;
+      let isPreEntryAudit = false;
+
+      if (typeof config.entryYear === "number") {
+        if (item.parsedTerm) {
+          if (item.parsedTerm.startYear < config.entryYear) {
+            semester = 1;
+            isCurrentSemester = false;
+            isPreEntryAudit = true;
+          } else {
+            const rawSem =
+              item.parsedTerm.order === 1
+                ? (item.parsedTerm.startYear - config.entryYear) * 2 + 1
+                : (item.parsedTerm.startYear - config.entryYear) * 2 + 2;
+            semester = Math.max(1, Math.min(14, rawSem));
+          }
+        }
+      } else if (item.termRank !== null) {
+        semester = rankToSemesterNumber.get(item.termRank) ?? 1;
+      }
+
+      const cleanedName = cleanCourseName(item.course);
+      const extractedCode = extractCourseCode(item.course);
+
+      if (
+        !isPreEntryAudit &&
+        isPreSemesterNonCreditCourse(cleanedName, extractedCode)
+      ) {
+        isPreEntryAudit = true;
+      } else if (
+        !isPreEntryAudit &&
+        semester === 1 &&
+        !isStandardFasilkomSemester1Course(cleanedName, extractedCode)
+      ) {
+        isPreEntryAudit = true;
+      }
+
+      return {
+        ...item,
+        cleanedName,
+        extractedCode,
+        semester,
+        isCurrentSemester,
+        isPreEntryAudit,
+      };
+    });
+
+    const activeCourseTags = resolvedCourses.filter(
+      (item) => item.isCurrentSemester && !item.isPreEntryAudit
     );
     const activeCourseIds = activeCourseTags.map((item) => item.course.id);
 
     const courseById = new Map<number, MoodleCourseRaw>();
-    for (const item of detected.courses) {
+    for (const item of resolvedCourses) {
       courseById.set(item.course.id, item.course);
     }
 
@@ -752,7 +937,11 @@ export class SceleAdapter implements LmsAdapter {
         const matchedCourse = courseById.get(assignCourse.id);
         const courseName = matchedCourse
           ? cleanCourseName(matchedCourse)
-          : (assignCourse.fullname || assignCourse.shortname || "Mata Kuliah").trim();
+          : cleanCourseName({
+              id: assignCourse.id,
+              fullname: assignCourse.fullname,
+              shortname: assignCourse.shortname,
+            });
 
         for (const assign of assignCourse.assignments ?? []) {
           const lmsAssignmentId = String(assign.id);
@@ -766,7 +955,7 @@ export class SceleAdapter implements LmsAdapter {
             lmsAssignmentId,
             lmsCourseId: String(assignCourse.id),
             courseName,
-            title: (assign.name || "Tugas SCELE").trim().slice(0, 200),
+            title: cleanAssignmentTitle(assign.name, "Tugas SCELE"),
             dueAt:
               assign.duedate && assign.duedate > 0
                 ? new Date(assign.duedate * 1000).toISOString()
@@ -817,17 +1006,19 @@ export class SceleAdapter implements LmsAdapter {
         : undefined;
       const courseName = matchedCourse
         ? cleanCourseName(matchedCourse)
-        : (
-            event.course?.fullname ||
-            event.course?.shortname ||
-            "Mata Kuliah SCELE"
-          ).trim();
+        : event.course?.fullname || event.course?.shortname
+          ? cleanCourseName({
+              id: eventCourseId ?? 0,
+              fullname: event.course?.fullname,
+              shortname: event.course?.shortname,
+            })
+          : "Mata Kuliah SCELE";
 
       assignmentRecords.set(lmsAssignmentId, {
         lmsAssignmentId,
         lmsCourseId: eventCourseId ? String(eventCourseId) : null,
         courseName: courseName.slice(0, 160),
-        title: (event.name || "Agenda SCELE").trim().slice(0, 200),
+        title: cleanAssignmentTitle(event.name, "Agenda SCELE"),
         dueAt:
           event.timesort && event.timesort > 0
             ? new Date(event.timesort * 1000).toISOString()
@@ -874,16 +1065,14 @@ export class SceleAdapter implements LmsAdapter {
       }
     });
 
-    const syncedCourses: SyncedCourseRecord[] = detected.courses.map((item) => ({
+    const syncedCourses: SyncedCourseRecord[] = resolvedCourses.map((item) => ({
       lmsCourseId: String(item.course.id),
-      code: extractCourseCode(item.course),
-      name: cleanCourseName(item.course),
-      semester:
-        item.termRank !== null
-          ? (rankToSemesterNumber.get(item.termRank) ?? 1)
-          : 1,
+      code: item.extractedCode,
+      name: item.cleanedName,
+      semester: item.semester,
       semesterLabel: item.semesterLabel,
       isCurrentSemester: item.isCurrentSemester,
+      isPreEntryAudit: item.isPreEntryAudit,
       credits: 3,
       numericScore: scoreByCourseId.get(item.course.id) ?? null,
     }));

@@ -1,16 +1,60 @@
-import { useQuery } from "@tanstack/react-query";
+import { calculateGpa } from "@ddp/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { motion, useReducedMotion } from "motion/react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useId, useMemo, useState } from "react";
 import { MetricStripCard } from "@/components/dashboard/MetricStripCard";
 import { SemesterTrendChart } from "@/components/dashboard/SemesterTrendChart";
 import {
   type AllTimeDataMode,
   buildAllTimeLocalSnapshot,
+  buildScopedAllTimeView,
   PREVIEW_ALL_TIME,
 } from "@/data/preview-all-time";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+
+const STATS_SCOPE_STORAGE_KEY = "sceleflow-fasilkom-stats-scope-v1";
+
+function readCachedScopeMap(): Record<AllTimeDataMode, string> {
+  const defaults: Record<AllTimeDataMode, string> = {
+    preview: "all",
+    local: "all",
+  };
+  if (typeof window === "undefined") {
+    return defaults;
+  }
+  try {
+    const raw = window.localStorage.getItem(STATS_SCOPE_STORAGE_KEY);
+    if (!raw) {
+      return defaults;
+    }
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith("{")) {
+      return { preview: trimmed, local: trimmed };
+    }
+    const parsed = JSON.parse(trimmed) as Partial<
+      Record<AllTimeDataMode, unknown>
+    >;
+    return {
+      preview: typeof parsed.preview === "string" ? parsed.preview : "all",
+      local: typeof parsed.local === "string" ? parsed.local : "all",
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function writeCachedScopeMap(next: Record<AllTimeDataMode, string>) {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.localStorage.setItem(STATS_SCOPE_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Abaikan jika storage tidak tersedia atau penuh
+  }
+}
 
 export const Route = createFileRoute("/all-time")({
   component: AllTimePage,
@@ -42,54 +86,132 @@ function SparkArrowIcon() {
 }
 
 function AllTimePage() {
+  const queryClient = useQueryClient();
   const shouldReduceMotion = useReducedMotion();
   const barPatternId = useId().replace(/:/g, "");
-  const [mode, setMode] = useState<AllTimeDataMode>("preview");
-  const [selectedSemesterKey, setSelectedSemesterKey] = useState<string>("all");
+  const [modeOverride, setModeOverride] = useState<AllTimeDataMode | null>(
+    null
+  );
+  const [scopeByMode, setScopeByMode] = useState<Record<AllTimeDataMode, string>>(
+    () => readCachedScopeMap()
+  );
+  const [excludedOpen, setExcludedOpen] = useState(false);
+
+  const authQuery = useQuery({
+    queryKey: ["auth-me"],
+    queryFn: api.auth.me,
+    retry: false,
+    staleTime: 60_000,
+  });
+
+  const authUser = authQuery.data?.authenticated ? authQuery.data.user : null;
+  const mode: AllTimeDataMode =
+    modeOverride ?? (authUser ? "local" : "preview");
 
   const coursesQuery = useQuery({
-    queryKey: ["courses", "all"],
-    queryFn: () => api.courses.list("all"),
-    enabled: mode === "local",
+    queryKey: ["courses", "all", { includeExcluded: true }],
+    queryFn: () => api.courses.list({ scope: "all", includeExcluded: true }),
+    enabled: mode === "local" && Boolean(authUser),
     retry: 1,
   });
+
+  const lmsQuery = useQuery({
+    queryKey: ["lms-status"],
+    queryFn: api.lms.status,
+    enabled: mode === "local" && Boolean(authUser),
+    retry: 1,
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: api.lms.sync,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["courses"] });
+      void queryClient.invalidateQueries({ queryKey: ["assignments"] });
+      void queryClient.invalidateQueries({ queryKey: ["lms-status"] });
+    },
+  });
+
+  const toggleExcludeMutation = useMutation({
+    mutationFn: ({ id, isExcluded }: { id: string; isExcluded: boolean }) =>
+      api.courses.update(id, { isExcluded }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["courses"] });
+      void queryClient.invalidateQueries({ queryKey: ["assignments"] });
+    },
+  });
+
+  const isSceleConnected = Boolean(lmsQuery.data?.connected);
+
+  const allLocalCourses = useMemo(
+    () => coursesQuery.data?.courses ?? [],
+    [coursesQuery.data?.courses]
+  );
+  const activeLocalCourses = useMemo(
+    () => allLocalCourses.filter((course) => !course.isExcluded),
+    [allLocalCourses]
+  );
+  const excludedCourses = useMemo(
+    () => allLocalCourses.filter((course) => course.isExcluded),
+    [allLocalCourses]
+  );
 
   const snapshot = useMemo(() => {
     if (mode === "preview") {
       return PREVIEW_ALL_TIME;
     }
     const data = coursesQuery.data;
-    return buildAllTimeLocalSnapshot(
-      data?.courses ?? [],
+    const raw = buildAllTimeLocalSnapshot(
+      activeLocalCourses,
       data?.allTimeSummary ??
-        data?.summary ?? { gpa: 0, totalCredits: 0, gradedCredits: 0 }
+        data?.summary ??
+        calculateGpa(activeLocalCourses)
     );
-  }, [mode, coursesQuery.data]);
-
-  useEffect(() => {
-    if (
-      selectedSemesterKey !== "all" &&
-      !snapshot.semesters.some((sem) => sem.key === selectedSemesterKey)
-    ) {
-      setSelectedSemesterKey("all");
+    if (raw.courses.length === 0) {
+      return {
+        ...raw,
+        subtitle: "",
+        metrics: raw.metrics.map((item) =>
+          item.id === "alltime-sem"
+            ? { ...item, delta: "Belum ada data semester" }
+            : item
+        ),
+        readinessTitle: "Belum Ada Riwayat Mata Kuliah",
+        readinessNote: isSceleConnected
+          ? "SCELE terhubung, tetapi belum ada mata kuliah ditemukan."
+          : "Sinkronisasi SCELE belum aktif.",
+      };
     }
-  }, [snapshot.semesters, selectedSemesterKey]);
+    return {
+      ...raw,
+      subtitle: "",
+      readinessTitle: "Ringkasan Progres Kelulusan",
+    };
+  }, [mode, coursesQuery.data, activeLocalCourses, isSceleConnected]);
 
-  const filteredCourses = useMemo(() => {
-    if (selectedSemesterKey === "all") return snapshot.courses;
-    return snapshot.courses.filter(
-      (course) => course.semesterKey === selectedSemesterKey
-    );
-  }, [snapshot.courses, selectedSemesterKey]);
-
-  const selectedSemesterInfo = useMemo(
-    () =>
-      snapshot.semesters.find((sem) => sem.key === selectedSemesterKey) ?? null,
-    [snapshot.semesters, selectedSemesterKey]
+  const rawSelectedKey = scopeByMode[mode] ?? "all";
+  const scopedView = useMemo(
+    () => buildScopedAllTimeView(snapshot, rawSelectedKey),
+    [snapshot, rawSelectedKey]
   );
 
-  const isLocalLoading = mode === "local" && coursesQuery.isLoading;
-  const localError = mode === "local" ? coursesQuery.error : null;
+  const handleSelectSemester = (nextKey: string) => {
+    setScopeByMode((prev) => {
+      const updated: Record<AllTimeDataMode, string> = {
+        ...prev,
+        [mode]: nextKey,
+      };
+      writeCachedScopeMap(updated);
+      return updated;
+    });
+  };
+
+  const isGuestAccountView =
+    mode === "local" && !authUser && !authQuery.isLoading;
+  const isLocalLoading =
+    mode === "local" &&
+    (authQuery.isLoading || (Boolean(authUser) && coursesQuery.isLoading));
+  const localError =
+    mode === "local" && Boolean(authUser) ? coursesQuery.error : null;
 
   const gridContainerVariants = {
     hidden: {},
@@ -115,42 +237,55 @@ function AllTimePage() {
     <div className="space-y-4">
       <header className="flex flex-col justify-between gap-4 pb-1 lg:flex-row lg:items-center lg:gap-6">
         <div className="min-w-0">
-          <h1 className="text-[28px] font-medium leading-[1.12] tracking-[-0.03em] text-[var(--text)] sm:text-[32px] xl:whitespace-nowrap">
-            Statistik All-Time{" "}
+          <h1 className="text-[28px] font-medium leading-[1.12] tracking-[-0.03em] text-[var(--text)] sm:text-[32px]">
+            Statistik Kamu{" "}
             <span className="font-normal text-[var(--text-muted)]">
-              Fasilkom UI
+              Selama di Fasilkom
             </span>
           </h1>
-          <p className="mt-1.5 text-[14px] text-[var(--text-muted)]">
-            {snapshot.subtitle}
-          </p>
+          {mode === "preview" ? (
+            <p className="mt-1.5 text-[13.5px] text-[var(--text-muted)]">
+              Mode Demo
+              {!authUser ? (
+                <>
+                  {" · "}
+                  <Link
+                    to="/login"
+                    className="font-medium text-[var(--brand-primary)] underline-offset-4 hover:underline"
+                  >
+                    Masuk
+                  </Link>
+                </>
+              ) : null}
+            </p>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 lg:shrink-0 lg:flex-nowrap">
           <Link
             to="/"
-            className="inline-flex h-10 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--text)] shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
+            className="inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--text)] shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
           >
             <ArrowLeftIcon />
-            <span>Kembali ke Semester Aktif</span>
+            <span>Ringkasan</span>
           </Link>
 
           <div
             role="group"
-            aria-label="Sumber data statistik all-time"
+            aria-label="Sumber data statistik Fasilkom"
             className="relative inline-flex h-10 items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
           >
             {(["preview", "local"] as const).map((optionMode) => {
               const isActive = mode === optionMode;
-              const label = optionMode === "preview" ? "Preview" : "Data Lokal";
+              const label = optionMode === "preview" ? "Demo" : "Akun Saya";
               return (
                 <button
                   key={optionMode}
                   type="button"
                   aria-pressed={isActive}
-                  onClick={() => setMode(optionMode)}
+                  onClick={() => setModeOverride(optionMode)}
                   className={cn(
-                    "relative z-10 h-8 cursor-pointer rounded-full px-3.5 text-[13px] transition-[color] duration-150 motion-reduce:transition-none",
+                    "relative z-10 h-8 cursor-pointer rounded-full px-3.5 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none",
                     isActive
                       ? "font-semibold text-[var(--text)]"
                       : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -176,7 +311,7 @@ function AllTimePage() {
 
           <Link
             to="/gpa"
-            className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] shadow-[0_2px_8px_rgba(15,23,42,0.14)] transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:opacity-92 motion-reduce:transition-none"
+            className="inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] shadow-[0_2px_8px_rgba(15,23,42,0.14)] transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:opacity-92 motion-reduce:transition-none"
           >
             <SparkArrowIcon />
             <span>Simulasi IPK</span>
@@ -187,23 +322,69 @@ function AllTimePage() {
       {isLocalLoading ? (
         <div className="card-studio flex items-center justify-between gap-4 p-6">
           <p className="text-[14px] text-[var(--text-muted)]">
-            Memuat riwayat akademik seluruh semester dari server lokal...
+            Memuat riwayat akademik seluruh semester...
           </p>
         </div>
       ) : null}
 
+      {isGuestAccountView ? (
+        <motion.section
+          initial={shouldReduceMotion ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={
+            shouldReduceMotion
+              ? { duration: 0 }
+              : { duration: 0.28, ease: [0.22, 1, 0.36, 1] }
+          }
+          aria-label="Masuk untuk melihat riwayat akademik kamu"
+          className="card-studio flex flex-col justify-between gap-5 border border-[var(--brand-primary)]/20 p-6 lg:flex-row lg:items-center lg:p-7"
+        >
+          <div className="max-w-xl space-y-1.5">
+            <h2 className="text-[19px] font-semibold tracking-[-0.02em] text-[var(--text)]">
+              Masuk untuk melihat riwayat akademik kamu
+            </h2>
+            <p className="text-[14px] leading-relaxed text-[var(--text-muted)]">
+              Masuk dengan akun UI untuk menyinkronkan mata kuliah dan tren IPK
+              per semester dari SCELE, atau mulai catat nilai mata kuliah kamu
+              di halaman Nilai &amp; IPK.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 lg:shrink-0">
+            <Link
+              to="/login"
+              className="inline-flex h-10 items-center justify-center rounded-full bg-[var(--brand-primary)] px-5 text-[13.5px] font-medium text-white shadow-[0_2px_10px_rgba(37,99,235,0.22)] transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:opacity-95 motion-reduce:transition-none"
+            >
+              Masuk Akun UI
+            </Link>
+            <Link
+              to="/gpa"
+              className="inline-flex h-10 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13.5px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
+            >
+              Buka Nilai &amp; IPK
+            </Link>
+            <button
+              type="button"
+              onClick={() => setModeOverride("preview")}
+              className="inline-flex h-10 cursor-pointer items-center justify-center rounded-full px-3 text-[13.5px] font-medium text-[var(--text-muted)] transition-[color,background-color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
+            >
+              Kembali ke Demo
+            </button>
+          </div>
+        </motion.section>
+      ) : null}
+
       {localError ? (
         <div
-          role="alert"
-          className="card-studio flex flex-col justify-between gap-3 border border-[var(--danger)]/40 p-5 sm:flex-row sm:items-center"
+          role="status"
+          className="card-studio flex flex-col justify-between gap-3 border border-[var(--border)] p-5 sm:flex-row sm:items-center"
         >
           <div>
             <h2 className="text-[15px] font-semibold text-[var(--text)]">
-              Gagal memuat data lokal
+              Belum bisa memuat riwayat akademik
             </h2>
             <p className="mt-0.5 text-[13px] text-[var(--text-muted)]">
-              {localError.message}. Pastikan server API lokal aktif atau kembali ke
-              mode Preview.
+              {localError.message}. Kamu bisa mencoba memuat ulang atau melihat
+              tampilan demo sementara.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -216,26 +397,89 @@ function AllTimePage() {
             </button>
             <button
               type="button"
-              onClick={() => setMode("preview")}
+              onClick={() => setModeOverride("preview")}
               className="h-9 cursor-pointer rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-[opacity] duration-150 hover:opacity-90 motion-reduce:transition-none"
             >
-              Kembali ke Preview
+              Kembali ke Demo
             </button>
           </div>
         </div>
       ) : null}
 
-      {!isLocalLoading ? (
+      {!isLocalLoading && !isGuestAccountView ? (
         <motion.div
           variants={gridContainerVariants}
           initial="hidden"
           animate="visible"
           className="space-y-4"
         >
+          {snapshot.semesters.length > 0 ? (
+            <motion.section
+              variants={cardRevealVariants}
+              aria-label="Filter periode statistik selama di Fasilkom"
+              className="card-studio flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between sm:px-4"
+            >
+              <div
+                role="tablist"
+                aria-label="Pilih periode statistik selama di Fasilkom"
+                className="relative inline-flex max-w-full flex-wrap items-center gap-1"
+              >
+                {[
+                  {
+                    key: "all",
+                    label: "All-Time",
+                    title: "Semua semester selama di Fasilkom",
+                  },
+                  ...snapshot.semesters.map((sem) => ({
+                    key: sem.key,
+                    label: sem.shortLabel,
+                    title: `${sem.shortLabel} (${sem.fullLabel})`,
+                  })),
+                ].map((tab) => {
+                  const isActive = scopedView.activeSemesterKey === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      title={tab.title}
+                      aria-selected={isActive}
+                      onClick={() => handleSelectSemester(tab.key)}
+                      className={cn(
+                        "relative z-10 cursor-pointer whitespace-nowrap rounded-full px-3.5 py-1.5 text-[13px] transition-[color] duration-150 motion-reduce:transition-none",
+                        isActive
+                          ? "font-semibold text-[var(--accent-fg)]"
+                          : "font-medium text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"
+                      )}
+                    >
+                      {isActive ? (
+                        <motion.span
+                          layoutId={`fasilkom-scope-pill-${barPatternId}`}
+                          transition={
+                            shouldReduceMotion
+                              ? { duration: 0 }
+                              : { type: "spring", stiffness: 440, damping: 34 }
+                          }
+                          aria-hidden="true"
+                          className="absolute inset-0 -z-10 rounded-full bg-[var(--accent)] shadow-[0_1px_3px_rgba(15,23,42,0.18)]"
+                        />
+                      ) : null}
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="tabular-nums shrink-0 px-1 text-[13px] font-medium text-[var(--text-muted)] sm:px-0">
+                {scopedView.scopeMeta}
+              </div>
+            </motion.section>
+          ) : null}
+
           <motion.div variants={cardRevealVariants}>
             <MetricStripCard
-              metrics={snapshot.metrics}
-              progressRail={snapshot.progressRail}
+              metrics={scopedView.metrics}
+              progressRail={scopedView.progressRail}
             />
           </motion.div>
 
@@ -243,26 +487,23 @@ function AllTimePage() {
             <motion.div variants={cardRevealVariants} className="min-w-0">
               <SemesterTrendChart
                 semesters={snapshot.semesters}
-                selectedSemesterKey={selectedSemesterKey}
-                onSelectSemester={setSelectedSemesterKey}
+                selectedSemesterKey={scopedView.activeSemesterKey}
+                onSelectSemester={handleSelectSemester}
               />
             </motion.div>
 
             <motion.section
               variants={cardRevealVariants}
-              aria-label="Distribusi huruf mutu kumulatif"
+              aria-label="Distribusi huruf mutu"
               className="card-studio flex flex-col justify-between p-5 sm:p-6"
             >
               <div>
                 <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--text)]">
                   Distribusi Huruf Mutu
                 </h2>
-                <p className="mt-1 text-[13px] text-[var(--text-muted)]">
-                  Sebaran indeks nilai akhir lintas seluruh semester.
-                </p>
 
                 <div className="mt-5 space-y-3.5">
-                  {snapshot.gradeDistribution.map((bucket, idx) => (
+                  {scopedView.gradeDistribution.map((bucket, idx) => (
                     <div key={bucket.grade} className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-[13px]">
                         <span className="font-medium text-[var(--text)]">
@@ -303,10 +544,10 @@ function AllTimePage() {
 
               <div className="mt-5 border-t border-[var(--border)] pt-4">
                 <div className="text-[13px] font-semibold text-[var(--text)]">
-                  {snapshot.readinessTitle}
+                  {scopedView.readinessTitle}
                 </div>
                 <p className="mt-1 text-[13px] leading-relaxed text-[var(--text-muted)]">
-                  {snapshot.readinessNote}
+                  {scopedView.readinessNote}
                 </p>
               </div>
             </motion.section>
@@ -320,85 +561,90 @@ function AllTimePage() {
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
               <div>
                 <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--text)]">
-                  Riwayat Mata Kuliah per Semester
+                  Riwayat Mata Kuliah
                 </h2>
                 <p className="mt-1 text-[13px] text-[var(--text-muted)]">
-                  {selectedSemesterInfo
-                    ? `${selectedSemesterInfo.fullLabel} · ${selectedSemesterInfo.courseCount} MK · ${selectedSemesterInfo.credits} SKS · IPS ${selectedSemesterInfo.ips.toFixed(2)}`
-                    : `Menampilkan ${filteredCourses.length} mata kuliah dari ${snapshot.semesters.length} semester.`}
+                  {scopedView.selectedSemester
+                    ? `${scopedView.selectedSemester.shortLabel} (${scopedView.selectedSemester.fullLabel}) · ${scopedView.selectedSemester.courseCount} MK · ${scopedView.selectedSemester.credits} SKS · IPS ${scopedView.selectedSemester.ips.toFixed(2)}`
+                    : `Menampilkan ${scopedView.courses.length} mata kuliah dari ${snapshot.semesters.length} semester.`}
                 </p>
               </div>
 
-              {snapshot.semesters.length > 0 ? (
-                <div
-                  role="tablist"
-                  aria-label="Filter semester riwayat mata kuliah"
-                  className="relative inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] p-1"
+              {!scopedView.isAllTime ? (
+                <button
+                  type="button"
+                  onClick={() => handleSelectSemester("all")}
+                  className="inline-flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
                 >
-                  {[
-                    { key: "all", label: "Semua" },
-                    ...snapshot.semesters.map((sem) => ({
-                      key: sem.key,
-                      label: sem.shortLabel,
-                    })),
-                  ].map((tab) => {
-                    const isActive = selectedSemesterKey === tab.key;
-                    return (
-                      <button
-                        key={tab.key}
-                        type="button"
-                        role="tab"
-                        aria-selected={isActive}
-                        onClick={() => setSelectedSemesterKey(tab.key)}
-                        className={cn(
-                          "relative z-10 cursor-pointer rounded-full px-3 py-1.5 text-[13px] transition-[color] duration-150 motion-reduce:transition-none",
-                          isActive
-                            ? "font-semibold text-[var(--text)]"
-                            : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
-                        )}
-                      >
-                        {isActive ? (
-                          <motion.span
-                            layoutId={`all-time-semester-tab-${barPatternId}`}
-                            transition={
-                              shouldReduceMotion
-                                ? { duration: 0 }
-                                : { type: "spring", stiffness: 440, damping: 34 }
-                            }
-                            aria-hidden="true"
-                            className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
-                          />
-                        ) : null}
-                        {tab.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                  Tampilkan All-Time
+                </button>
               ) : null}
             </div>
 
-            {filteredCourses.length === 0 ? (
+            {scopedView.courses.length === 0 ? (
               <div className="mt-5 flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface-muted)]/35 px-6 py-10 text-center">
-                <p className="text-[14px] font-medium text-[var(--text)]">
-                  Belum ada mata kuliah tercatat pada data lokal
+                <p className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+                  {Boolean(authUser) && !isSceleConnected
+                    ? "Sinkronisasi SCELE belum aktif"
+                    : "Belum ada riwayat mata kuliah tercatat"}
                 </p>
-                <p className="mt-1 max-w-md text-[13px] text-[var(--text-muted)]">
-                  Hubungkan akun SCELE agar daftar mata kuliah dan nilai semester
-                  terisi otomatis, atau tambah manual di kalkulator IPK.
+                <p className="mt-1.5 max-w-md text-[13.5px] leading-relaxed text-[var(--text-muted)]">
+                  {Boolean(authUser)
+                    ? isSceleConnected
+                      ? "SCELE terhubung, tetapi belum ada mata kuliah/tugas ditemukan pada sinkronisasi terakhir."
+                      : "Akun SSO UI kamu sudah masuk, tetapi sinkronisasi SCELE belum aktif."
+                    : "Masuk dengan akun UI agar daftar mata kuliah dan nilai semester dari SCELE terisi otomatis, atau tambah manual di Nilai & IPK."}
                 </p>
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-                  <Link
-                    to="/lms"
-                    className="inline-flex h-9 items-center rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-[opacity] duration-150 hover:opacity-90 motion-reduce:transition-none"
+                {syncMutation.error ? (
+                  <p
+                    role="alert"
+                    className="mt-3 text-[13px] font-medium text-[var(--danger)]"
                   >
-                    Hubungkan SCELE
-                  </Link>
+                    {syncMutation.error.message}
+                  </p>
+                ) : null}
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                  {Boolean(authUser) ? (
+                    isSceleConnected ? (
+                      <button
+                        type="button"
+                        disabled={syncMutation.isPending}
+                        onClick={() => syncMutation.mutate()}
+                        className="inline-flex h-10 cursor-pointer items-center justify-center rounded-full bg-[var(--accent)] px-5 text-[13.5px] font-medium text-[var(--accent-fg)] transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:opacity-92 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
+                      >
+                        {syncMutation.isPending
+                          ? "Menyinkronkan..."
+                          : "Sinkronkan Sekarang"}
+                      </button>
+                    ) : (
+                      <Link
+                        to="/"
+                        className="inline-flex h-10 items-center justify-center rounded-full bg-[var(--brand-primary)] px-5 text-[13.5px] font-medium text-white shadow-[0_2px_10px_rgba(37,99,235,0.22)] transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:opacity-95 motion-reduce:transition-none"
+                      >
+                        Aktifkan Auto-Sync SCELE
+                      </Link>
+                    )
+                  ) : (
+                    <Link
+                      to="/login"
+                      className="inline-flex h-10 items-center justify-center rounded-full bg-[var(--brand-primary)] px-5 text-[13.5px] font-medium text-white shadow-[0_2px_10px_rgba(37,99,235,0.22)] transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:opacity-95 motion-reduce:transition-none"
+                    >
+                      Masuk Akun UI
+                    </Link>
+                  )}
                   <Link
                     to="/gpa"
-                    className="inline-flex h-9 items-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--text)] transition-[background-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
+                    className="inline-flex h-10 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13.5px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
                   >
-                    Tambah di Nilai &amp; IPK
+                    Tambah Manual
                   </Link>
+                  <button
+                    type="button"
+                    onClick={() => setModeOverride("preview")}
+                    className="inline-flex h-10 cursor-pointer items-center justify-center rounded-full px-3.5 text-[13.5px] font-medium text-[var(--text-muted)] transition-[color,background-color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
+                  >
+                    Lihat Demo
+                  </button>
                 </div>
               </div>
             ) : (
@@ -417,12 +663,21 @@ function AllTimePage() {
                         Huruf Mutu
                       </th>
                       <th className="py-3 text-right font-medium">Bobot</th>
+                      {mode === "local" ? (
+                        <th className="py-3 pl-4 text-right font-medium">
+                          Aksi
+                        </th>
+                      ) : null}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border)]/70">
-                    {filteredCourses.map((course) => {
+                    {scopedView.courses.map((course) => {
                       const isTopGrade =
                         course.letterGrade === "A" || course.letterGrade === "A-";
+                      const isExcludePending =
+                        mode === "local" &&
+                        toggleExcludeMutation.isPending &&
+                        toggleExcludeMutation.variables?.id === course.id;
                       return (
                         <tr
                           key={course.id}
@@ -432,7 +687,12 @@ function AllTimePage() {
                             {course.code}
                           </td>
                           <td className="py-3 pr-4 font-medium text-[var(--text)]">
-                            {course.name}
+                            <div>{course.name}</div>
+                            {course.gradeNote ? (
+                              <div className="mt-0.5 text-[12.5px] font-normal text-[var(--text-muted)]">
+                                {course.gradeNote}
+                              </div>
+                            ) : null}
                           </td>
                           <td className="whitespace-nowrap py-3 pr-4 text-[var(--text-muted)]">
                             Sem {course.semesterNumber} · {course.semesterLabel}
@@ -458,8 +718,8 @@ function AllTimePage() {
                                 {course.letterGrade}
                               </span>
                             ) : (
-                              <span className="text-[13px] text-[var(--text-muted)]">
-                                Berjalan
+                              <span className="inline-flex items-center justify-center rounded-full border border-dashed border-[var(--border)] bg-[var(--surface-muted)]/75 px-2.5 py-0.5 text-[12.5px] font-medium text-[var(--text)]">
+                                Belum dinilai
                               </span>
                             )}
                           </td>
@@ -468,6 +728,24 @@ function AllTimePage() {
                               ? course.gradePoint.toFixed(2)
                               : "-"}
                           </td>
+                          {mode === "local" ? (
+                            <td className="whitespace-nowrap py-3 pl-4 text-right">
+                              <button
+                                type="button"
+                                disabled={isExcludePending}
+                                onClick={() =>
+                                  toggleExcludeMutation.mutate({
+                                    id: course.id,
+                                    isExcluded: true,
+                                  })
+                                }
+                                aria-label={`Abaikan ${course.name} dari perhitungan IPK`}
+                                className="inline-flex min-h-[34px] cursor-pointer items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[12.5px] font-medium text-[var(--text-muted)] transition-[background-color,color,border-color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
+                              >
+                                Abaikan
+                              </button>
+                            </td>
+                          ) : null}
                         </tr>
                       );
                     })}
@@ -475,6 +753,88 @@ function AllTimePage() {
                 </table>
               </div>
             )}
+
+            {mode === "local" && excludedCourses.length > 0 ? (
+              <div className="mt-5 border-t border-[var(--border)] pt-4">
+                <button
+                  type="button"
+                  aria-expanded={excludedOpen}
+                  aria-controls="alltime-excluded-courses"
+                  onClick={() => setExcludedOpen((prev) => !prev)}
+                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-1 py-1 text-left transition-[color] duration-150 hover:text-[var(--brand-primary)] motion-reduce:transition-none"
+                >
+                  <span className="tabular-nums text-[14px] font-semibold text-[var(--text)]">
+                    Kelas Materi / Diabaikan ({excludedCourses.length})
+                  </span>
+                  <span className="text-[12.5px] font-medium text-[var(--text-muted)]">
+                    {excludedOpen ? "Sembunyikan" : "Tampilkan"}
+                  </span>
+                </button>
+
+                <AnimatePresence initial={false}>
+                  {excludedOpen ? (
+                    <motion.div
+                      id="alltime-excluded-courses"
+                      initial={
+                        shouldReduceMotion
+                          ? { opacity: 1 }
+                          : { opacity: 0, height: 0 }
+                      }
+                      animate={{ opacity: 1, height: "auto" }}
+                      exit={
+                        shouldReduceMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, height: 0 }
+                      }
+                      transition={
+                        shouldReduceMotion
+                          ? { duration: 0 }
+                          : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                      }
+                      className="overflow-hidden"
+                    >
+                      <div className="mt-3 divide-y divide-[var(--border)]/70 rounded-2xl border border-[var(--border)]/80 bg-[var(--bg)]/50">
+                        {excludedCourses.map((course) => {
+                          const isRestorePending =
+                            toggleExcludeMutation.isPending &&
+                            toggleExcludeMutation.variables?.id === course.id;
+                          return (
+                            <div
+                              key={course.id}
+                              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-[13.5px]"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-medium text-[var(--text)]">
+                                  {course.name}
+                                </div>
+                                <div className="tabular-nums mt-0.5 text-[12.5px] text-[var(--text-muted)]">
+                                  {course.code ? `${course.code} · ` : ""}
+                                  {course.semesterLabel || `Sem ${course.semester}`} ·{" "}
+                                  {course.credits} SKS
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={isRestorePending}
+                                onClick={() =>
+                                  toggleExcludeMutation.mutate({
+                                    id: course.id,
+                                    isExcluded: false,
+                                  })
+                                }
+                                className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center justify-center rounded-full border border-[var(--brand-primary)]/30 bg-[var(--brand-aura)]/70 px-3.5 text-[12.5px] font-semibold text-[var(--brand-tertiary)] transition-[background-color,border-color] duration-150 hover:bg-[var(--brand-aura)] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
+                              >
+                                Hitung di IPK
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
+              </div>
+            ) : null}
           </motion.section>
         </motion.div>
       ) : null}

@@ -1,0 +1,541 @@
+import type { Assignment, Course } from "@ddp/shared";
+
+export const DEMO_SEMESTER1_TERM = "Gasal 2025/2026";
+export const DEMO_SEMESTER1_SHORT_LABEL = "Sem 1";
+export const DEMO_SEMESTER1_PHASE_LABEL = "Pekan 9 · Pasca-UTS";
+
+export type DemoAssignmentGradingState =
+  | "graded"
+  | "awaiting_grade"
+  | "open"
+  | "unreleased";
+
+export type DemoAssignmentCategory =
+  | "UTS"
+  | "Lab"
+  | "TP"
+  | "Kuis"
+  | "PR"
+  | "Esai"
+  | "UAS";
+
+export interface DemoSemester1Course extends Course {
+  shortCode: string;
+  category: "Wajib Prodi" | "Wajib Fakultas" | "Wajib UI";
+  utsScore: number | null;
+  assessmentSummary: string;
+  pendingGradeCount: number;
+  unreleasedCount: number;
+}
+
+export interface DemoSemester1Assignment extends Assignment {
+  category: DemoAssignmentCategory;
+  gradingState: DemoAssignmentGradingState;
+  score: number | null;
+  maxScore: number | null;
+  statusNote: string;
+}
+
+export interface DemoNotificationSeed {
+  id: string;
+  title: string;
+  detail: string;
+  time: string;
+  to: "/" | "/all-time" | "/assignments" | "/gpa";
+  tone: "primary" | "secondary" | "success" | "danger";
+}
+
+export interface DemoSearchSeed {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: string;
+  to: "/" | "/all-time" | "/assignments" | "/gpa";
+}
+
+const DEMO_UPDATED_AT = 1762819200000;
+const HOUR_MS = 60 * 60 * 1000;
+
+export const DEMO_SEMESTER1_COURSES: ReadonlyArray<DemoSemester1Course> = [
+  {
+    id: "sem1-ddp1",
+    code: "CSGE601020",
+    name: "Dasar-Dasar Pemrograman 1",
+    shortCode: "DDP 1",
+    category: "Wajib Prodi",
+    semester: 1,
+    semesterLabel: DEMO_SEMESTER1_TERM,
+    isCurrentSemester: true,
+    isExcluded: false,
+    credits: 4,
+    utsScore: 90,
+    numericScore: 88.5,
+    letterGrade: "A",
+    gradePoint: 4.0,
+    assessmentSummary: "UTS 90 · TP 2 belum dinilai · TP 4 & UAS belum rilis",
+    pendingGradeCount: 1,
+    unreleasedCount: 1,
+    source: "manual",
+    lmsCourseId: null,
+    updatedAt: DEMO_UPDATED_AT,
+  },
+  {
+    id: "sem1-matdis1",
+    code: "CSGE601010",
+    name: "Matematika Diskrit 1",
+    shortCode: "Matdis 1",
+    category: "Wajib Prodi",
+    semester: 1,
+    semesterLabel: DEMO_SEMESTER1_TERM,
+    isCurrentSemester: true,
+    isExcluded: false,
+    credits: 3,
+    utsScore: 82,
+    numericScore: 82.0,
+    letterGrade: "A-",
+    gradePoint: 3.7,
+    assessmentSummary: "UTS 82 · Kuis 2 tanggal belum diumumkan",
+    pendingGradeCount: 0,
+    unreleasedCount: 1,
+    source: "manual",
+    lmsCourseId: null,
+    updatedAt: DEMO_UPDATED_AT,
+  },
+  {
+    id: "sem1-psd",
+    code: "CSCM601150",
+    name: "Pengantar Sistem Digital",
+    shortCode: "PSD",
+    category: "Wajib Prodi",
+    semester: 1,
+    semesterLabel: DEMO_SEMESTER1_TERM,
+    isCurrentSemester: true,
+    isExcluded: false,
+    credits: 4,
+    utsScore: 79,
+    numericScore: 79.0,
+    letterGrade: "B+",
+    gradePoint: 3.3,
+    assessmentSummary: "UTS 79 · Lab 5 belum dinilai · Proyek Akhir belum rilis",
+    pendingGradeCount: 1,
+    unreleasedCount: 1,
+    source: "manual",
+    lmsCourseId: null,
+    updatedAt: DEMO_UPDATED_AT,
+  },
+  {
+    id: "sem1-kalkulus1",
+    code: "CSGE601011",
+    name: "Kalkulus 1",
+    shortCode: "Kalkulus 1",
+    category: "Wajib Fakultas",
+    semester: 1,
+    semesterLabel: DEMO_SEMESTER1_TERM,
+    isCurrentSemester: true,
+    isExcluded: false,
+    credits: 3,
+    utsScore: 76,
+    numericScore: 76.0,
+    letterGrade: "B+",
+    gradePoint: 3.3,
+    assessmentSummary: "UTS 76 · Kuis 3 belum ada tanggal · UAS belum",
+    pendingGradeCount: 0,
+    unreleasedCount: 1,
+    source: "manual",
+    lmsCourseId: null,
+    updatedAt: DEMO_UPDATED_AT,
+  },
+  {
+    id: "sem1-mpkt",
+    code: "UIGE600001",
+    name: "Pengembangan Karakter & Etika",
+    shortCode: "MPKT",
+    category: "Wajib UI",
+    semester: 1,
+    semesterLabel: DEMO_SEMESTER1_TERM,
+    isCurrentSemester: true,
+    isExcluded: false,
+    credits: 4,
+    utsScore: null,
+    numericScore: null,
+    letterGrade: null,
+    gradePoint: null,
+    assessmentSummary: "Esai 1-2 sudah dikumpulkan · Menunggu nilai dosen",
+    pendingGradeCount: 1,
+    unreleasedCount: 0,
+    source: "manual",
+    lmsCourseId: null,
+    updatedAt: DEMO_UPDATED_AT,
+  },
+  {
+    id: "sem1-english",
+    code: "UIGE600002",
+    name: "Bahasa Inggris Akademik",
+    shortCode: "B. Inggris",
+    category: "Wajib UI",
+    semester: 1,
+    semesterLabel: DEMO_SEMESTER1_TERM,
+    isCurrentSemester: true,
+    isExcluded: false,
+    credits: 2,
+    utsScore: 86,
+    numericScore: 86.0,
+    letterGrade: "A",
+    gradePoint: 4.0,
+    assessmentSummary: "UTS 86 · Esai Akhir belum dibuka",
+    pendingGradeCount: 0,
+    unreleasedCount: 0,
+    source: "manual",
+    lmsCourseId: null,
+    updatedAt: DEMO_UPDATED_AT,
+  },
+];
+
+export function createDemoSemester1Assignments(
+  nowMs = Date.now()
+): DemoSemester1Assignment[] {
+  const isoFromOffset = (hoursOffset: number) =>
+    new Date(nowMs + hoursOffset * HOUR_MS).toISOString();
+
+  return [
+    {
+      id: "sem1-task-lab6-ddp1",
+      courseId: "sem1-ddp1",
+      courseName: "Dasar-Dasar Pemrograman 1",
+      title: "Lab 6 · Rekursi & Struktur List",
+      dueAt: isoFromOffset(22),
+      status: "in_progress",
+      category: "Lab",
+      gradingState: "open",
+      score: null,
+      maxScore: 100,
+      statusNote: "Tenggat < 48 jam · Unggah berkas Python ke SCELE",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 2 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-pr4-kalkulus",
+      courseId: "sem1-kalkulus1",
+      courseName: "Kalkulus 1",
+      title: "PR 4 · Aplikasi Turunan & Optimasi",
+      dueAt: isoFromOffset(84),
+      status: "todo",
+      category: "PR",
+      gradingState: "open",
+      score: null,
+      maxScore: 100,
+      statusNote: "Terbuka di SCELE · Kumpul pindaian PDF",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 5 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-pres-english",
+      courseId: "sem1-english",
+      courseName: "Bahasa Inggris Akademik",
+      title: "Presentasi Kelompok · Academic Reading",
+      dueAt: isoFromOffset(120),
+      status: "todo",
+      category: "Esai",
+      gradingState: "open",
+      score: null,
+      maxScore: 100,
+      statusNote: "Terbuka · Unggah salindia kelompok sebelum kelas",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 8 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-tp2-ddp1",
+      courseId: "sem1-ddp1",
+      courseName: "Dasar-Dasar Pemrograman 1",
+      title: "TP 2 · Pengolahan Teks & Berkas",
+      dueAt: isoFromOffset(-72),
+      status: "done",
+      category: "TP",
+      gradingState: "awaiting_grade",
+      score: null,
+      maxScore: 100,
+      statusNote: "Sudah dikumpulkan · Belum dinilai",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 74 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-lab5-psd",
+      courseId: "sem1-psd",
+      courseName: "Pengantar Sistem Digital",
+      title: "Lab 5 · Rangkaian Sekuensial & Flip-Flop",
+      dueAt: isoFromOffset(-48),
+      status: "done",
+      category: "Lab",
+      gradingState: "awaiting_grade",
+      score: null,
+      maxScore: 100,
+      statusNote: "Sudah dikumpulkan · Belum dinilai",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 50 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-esai2-mpkt",
+      courseId: "sem1-mpkt",
+      courseName: "Pengembangan Karakter & Etika",
+      title: "Esai 2 · Refleksi Etika Digital & Kolaborasi",
+      dueAt: isoFromOffset(-96),
+      status: "done",
+      category: "Esai",
+      gradingState: "awaiting_grade",
+      score: null,
+      maxScore: 100,
+      statusNote: "Sudah dikumpulkan · Menunggu nilai dosen",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 98 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-kuis2-matdis1",
+      courseId: "sem1-matdis1",
+      courseName: "Matematika Diskrit 1",
+      title: "Kuis 2 · Induksi Matematika & Relasi",
+      dueAt: null,
+      status: "todo",
+      category: "Kuis",
+      gradingState: "unreleased",
+      score: null,
+      maxScore: null,
+      statusNote: "Tanggal kuis belum diumumkan",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 12 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-kuis3-kalkulus",
+      courseId: "sem1-kalkulus1",
+      courseName: "Kalkulus 1",
+      title: "Kuis 3 · Integral Tak Tentu",
+      dueAt: null,
+      status: "todo",
+      category: "Kuis",
+      gradingState: "unreleased",
+      score: null,
+      maxScore: null,
+      statusNote: "Jadwal belum dibuka di SCELE",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 18 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-tp4-ddp1",
+      courseId: "sem1-ddp1",
+      courseName: "Dasar-Dasar Pemrograman 1",
+      title: "TP 4 · Pemrograman Modular & GUI",
+      dueAt: null,
+      status: "todo",
+      category: "TP",
+      gradingState: "unreleased",
+      score: null,
+      maxScore: null,
+      statusNote: "Soal belum rilis · Estimasi Pekan 11",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 24 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-projek-psd",
+      courseId: "sem1-psd",
+      courseName: "Pengantar Sistem Digital",
+      title: "Proyek Akhir · Perancangan Mesin Keadaan",
+      dueAt: null,
+      status: "todo",
+      category: "UAS",
+      gradingState: "unreleased",
+      score: null,
+      maxScore: null,
+      statusNote: "Menunggu rilis pasca-Lab 6",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 30 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-uts-ddp1",
+      courseId: "sem1-ddp1",
+      courseName: "Dasar-Dasar Pemrograman 1",
+      title: "UTS Dasar-Dasar Pemrograman 1",
+      dueAt: isoFromOffset(-240),
+      status: "done",
+      category: "UTS",
+      gradingState: "graded",
+      score: 90,
+      maxScore: 100,
+      statusNote: "Nilai UTS rilis di SCELE · 90/100",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 120 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-uts-matdis1",
+      courseId: "sem1-matdis1",
+      courseName: "Matematika Diskrit 1",
+      title: "UTS Matematika Diskrit 1",
+      dueAt: isoFromOffset(-264),
+      status: "done",
+      category: "UTS",
+      gradingState: "graded",
+      score: 82,
+      maxScore: 100,
+      statusNote: "Nilai UTS rilis di SCELE · 82/100",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 144 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-uts-psd",
+      courseId: "sem1-psd",
+      courseName: "Pengantar Sistem Digital",
+      title: "UTS Pengantar Sistem Digital",
+      dueAt: isoFromOffset(-288),
+      status: "done",
+      category: "UTS",
+      gradingState: "graded",
+      score: 79,
+      maxScore: 100,
+      statusNote: "Nilai UTS rilis di SCELE · 79/100",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 168 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-uts-kalkulus",
+      courseId: "sem1-kalkulus1",
+      courseName: "Kalkulus 1",
+      title: "UTS Kalkulus 1",
+      dueAt: isoFromOffset(-312),
+      status: "done",
+      category: "UTS",
+      gradingState: "graded",
+      score: 76,
+      maxScore: 100,
+      statusNote: "Nilai UTS rilis di SCELE · 76/100",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 192 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-uts-english",
+      courseId: "sem1-english",
+      courseName: "Bahasa Inggris Akademik",
+      title: "UTS Bahasa Inggris Akademik",
+      dueAt: isoFromOffset(-336),
+      status: "done",
+      category: "UTS",
+      gradingState: "graded",
+      score: 86,
+      maxScore: 100,
+      statusNote: "Nilai UTS rilis di SCELE · 86/100",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 216 * HOUR_MS,
+    },
+    {
+      id: "sem1-task-lab4-ddp1",
+      courseId: "sem1-ddp1",
+      courseName: "Dasar-Dasar Pemrograman 1",
+      title: "Lab 4 · Fungsi & Pengolahan String",
+      dueAt: isoFromOffset(-360),
+      status: "done",
+      category: "Lab",
+      gradingState: "graded",
+      score: 92,
+      maxScore: 100,
+      statusNote: "Dinilai asisten lab · 92/100",
+      source: "manual",
+      lmsAssignmentId: null,
+      lmsUrl: null,
+      updatedAt: nowMs - 240 * HOUR_MS,
+    },
+  ];
+}
+
+export const DEMO_SEMESTER1_NOTIFICATIONS: ReadonlyArray<DemoNotificationSeed> =
+  [
+    {
+      id: "demo-sem1-uts-ddp1",
+      title: "CSGE601020 · UTS DDP 1 dinilai 90/100",
+      detail: "Dasar-Dasar Pemrograman 1 · Nilai UTS sudah rilis",
+      time: "Demo Sem 1 · Pekan 9",
+      to: "/gpa",
+      tone: "success",
+    },
+    {
+      id: "demo-sem1-lab6-ddp1",
+      title: "Tenggat < 48 jam: Lab 6 DDP 1",
+      detail: "Rekursi & Struktur List · Kumpulkan di SCELE",
+      time: "Demo Sem 1 · 22 jam lagi",
+      to: "/assignments",
+      tone: "danger",
+    },
+    {
+      id: "demo-sem1-awaiting-grade",
+      title: "3 tugas sudah dikumpulkan menunggu nilai",
+      detail: "TP 2 DDP 1, Lab 5 PSD, dan Esai 2 MPKT belum dinilai",
+      time: "Demo Sem 1 · Menunggu nilai",
+      to: "/assignments",
+      tone: "primary",
+    },
+    {
+      id: "demo-sem1-unreleased",
+      title: "4 tugas/kuis belum rilis atau belum bertanggal",
+      detail: "Kuis 2 Matdis 1, Kuis 3 Kalkulus 1, TP 4 DDP 1, Proyek Akhir PSD",
+      time: "Demo Sem 1 · Jadwal TBD",
+      to: "/assignments",
+      tone: "secondary",
+    },
+  ];
+
+export const DEMO_SEMESTER1_SEARCH_ENTRIES: ReadonlyArray<DemoSearchSeed> = [
+  {
+    id: "demo-search-ddp1",
+    title: "Dasar-Dasar Pemrograman 1 (CSGE601020)",
+    subtitle: "UTS 90 · TP 2 belum dinilai · 4 SKS",
+    category: "Matkul Sem 1",
+    to: "/gpa",
+  },
+  {
+    id: "demo-search-matdis1",
+    title: "Matematika Diskrit 1 (CSGE601010)",
+    subtitle: "UTS 82 · Kuis 2 tanggal belum diumumkan · 3 SKS",
+    category: "Matkul Sem 1",
+    to: "/gpa",
+  },
+  {
+    id: "demo-search-psd",
+    title: "Pengantar Sistem Digital (CSCM601150)",
+    subtitle: "UTS 79 · Lab 5 belum dinilai · 4 SKS",
+    category: "Matkul Sem 1",
+    to: "/gpa",
+  },
+  {
+    id: "demo-search-alltime",
+    title: "Statistik Kamu Selama di Fasilkom",
+    subtitle: "Ringkasan IPK sementara Sem 1 dan riwayat nilai pasca-UTS",
+    category: "Riwayat",
+    to: "/all-time",
+  },
+];

@@ -10,14 +10,17 @@ import { asc, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "../db";
 import { courses, lmsConnections } from "../db/schema";
+import { triggerAutoSyncIfStale } from "../lms/sync-service";
 
 export const coursesRoute = new Hono()
   .get("/", async (c) => {
+    triggerAutoSyncIfStale();
     const rawScope = c.req.query("scope");
     if (rawScope && rawScope !== "current" && rawScope !== "all") {
       return c.json({ error: "Parameter scope harus 'current' atau 'all'" }, 400);
     }
     const scope = rawScope === "current" ? "current" : "all";
+    const includeExcluded = c.req.query("includeExcluded") === "true";
 
     const [allRows, connectionRows] = await Promise.all([
       db
@@ -27,16 +30,24 @@ export const coursesRoute = new Hono()
       db.select().from(lmsConnections).limit(1),
     ]);
 
-    const currentRows = allRows.filter((row) => row.isCurrentSemester);
-    const currentSemesterSummary = calculateGpa(currentRows);
-    const allTimeSummary = calculateGpa(allRows);
+    const includedRows = allRows.filter((row) => !row.isExcluded);
+    const excludedCount = allRows.length - includedRows.length;
+    const currentIncludedRows = includedRows.filter(
+      (row) => row.isCurrentSemester
+    );
+    const currentSemesterSummary = calculateGpa(currentIncludedRows);
+    const allTimeSummary = calculateGpa(includedRows);
 
     const activeSemesterLabel =
       connectionRows[0]?.activeSemesterLabel ??
-      currentRows.find((row) => row.semesterLabel)?.semesterLabel ??
+      currentIncludedRows.find((row) => row.semesterLabel)?.semesterLabel ??
       null;
 
-    const visibleCourses = scope === "current" ? currentRows : allRows;
+    const pool = includeExcluded ? allRows : includedRows;
+    const visibleCourses =
+      scope === "current"
+        ? pool.filter((row) => row.isCurrentSemester)
+        : pool;
 
     return c.json({
       courses: visibleCourses,
@@ -44,6 +55,7 @@ export const coursesRoute = new Hono()
       activeSemesterLabel,
       currentSemesterSummary,
       allTimeSummary,
+      excludedCount,
     });
   })
   .post("/", zValidator("json", createCourseSchema), async (c) => {
@@ -62,6 +74,7 @@ export const coursesRoute = new Hono()
         semester: body.semester,
         semesterLabel: body.semesterLabel ?? null,
         isCurrentSemester: body.isCurrentSemester ?? true,
+        isExcluded: body.isExcluded ?? false,
         credits: body.credits,
         numericScore: grade.numericScore,
         letterGrade: grade.letterGrade,
@@ -114,6 +127,7 @@ export const coursesRoute = new Hono()
             : existing.semesterLabel,
         isCurrentSemester:
           body.isCurrentSemester ?? existing.isCurrentSemester,
+        isExcluded: body.isExcluded ?? existing.isExcluded,
         credits: body.credits ?? existing.credits,
         numericScore: grade.numericScore,
         letterGrade: grade.letterGrade,

@@ -8,8 +8,7 @@ import { cn } from "@/lib/utils";
 interface SceleHighlightCardProps {
   data: SceleHighlightData;
   lmsStatus?: LmsStatusResponse;
-  onSyncNow?: () => void;
-  isSyncing?: boolean;
+  isAuthenticated?: boolean;
 }
 
 interface PixelSquareSpec {
@@ -168,33 +167,6 @@ function SparkSyncIcon() {
   );
 }
 
-function RefreshSyncIcon({ spinning }: { spinning: boolean }) {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="none"
-      aria-hidden="true"
-      className={cn(spinning && "animate-spin motion-reduce:animate-none")}
-    >
-      <path
-        d="M13.25 8a5.25 5.25 0 1 1-1.38-3.55"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-      <path
-        d="M13.5 2.5v2.75H10.75"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 function SendArrowIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -233,8 +205,7 @@ function ArrowUpRightIcon() {
 export function SceleHighlightCard({
   data,
   lmsStatus,
-  onSyncNow,
-  isSyncing = false,
+  isAuthenticated = false,
 }: SceleHighlightCardProps) {
   const shouldReduceMotion = useReducedMotion();
   const [promptIndex, setPromptIndex] = useState(0);
@@ -243,14 +214,14 @@ export function SceleHighlightCard({
   const isConnected = Boolean(lmsStatus?.connected);
   const intervalLabel =
     lmsStatus && lmsStatus.autoSyncIntervalMinutes > 0
-      ? `Auto-sync tiap ${lmsStatus.autoSyncIntervalMinutes} mnt`
+      ? `Auto-sync ${lmsStatus.autoSyncIntervalMinutes} mnt`
       : "Sinkron manual";
 
   const stagePills = isConnected && lmsStatus
     ? [
         {
           id: "live-semester",
-          text: lmsStatus.activeSemesterLabel || "Semester aktif terdeteksi",
+          text: lmsStatus.activeSemesterLabel || "Semester aktif",
           muted: true,
         },
         {
@@ -263,20 +234,20 @@ export function SceleHighlightCard({
 
   const activePrompt =
     data.interactivePrompts[promptIndex % data.interactivePrompts.length] ??
-    "Prediksi IPS aktif...";
+    "Prediksi IPS aktif";
 
   const cardTitle = isConnected
     ? lmsStatus?.lastError
       ? "Periksa Koneksi SCELE"
-      : "Auto-Sync SCELE Aktif"
+      : "Auto-Sync SCELE"
     : data.title;
 
-  const cardDescription = isConnected && lmsStatus
+  const cardStatusLine = isConnected && lmsStatus
     ? lmsStatus.lastError
       ? lmsStatus.lastError
-      : lmsStatus.username
-        ? `Terhubung sebagai ${lmsStatus.fullName || lmsStatus.username}. Sinkron: ${formatLastSynced(lmsStatus.lastSyncedAt)}.`
-        : data.description
+      : lmsStatus.fullName || lmsStatus.username
+        ? `Terhubung · ${lmsStatus.fullName || lmsStatus.username}`
+        : "Terhubung ke SCELE"
     : data.description;
 
   return (
@@ -355,25 +326,22 @@ export function SceleHighlightCard({
           className="relative mt-3.5 flex items-center gap-2"
         >
           {isConnected && lmsStatus ? (
-            <div className="flex w-full items-center justify-between gap-2 rounded-full border border-[var(--brand-primary)]/25 bg-[var(--surface)] py-1.5 pr-1.5 pl-3 shadow-[0_4px_16px_rgba(37,99,235,0.14)] dark:border-[#3B82F6]/35 dark:bg-[#1B253B]">
+            <div className="flex w-full items-center justify-between gap-2 rounded-full border border-[var(--brand-primary)]/25 bg-[var(--surface)] py-2 pr-3.5 pl-3 shadow-[0_4px_16px_rgba(37,99,235,0.14)] dark:border-[#3B82F6]/35 dark:bg-[#1B253B]">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--brand-aura)]/65">
                   <SparkSyncIcon />
                 </span>
                 <span className="truncate text-[13px] font-medium text-[var(--text)]">
-                  {formatLastSynced(lmsStatus.lastSyncedAt)}
+                  Sinkron: {formatLastSynced(lmsStatus.lastSyncedAt)}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={onSyncNow}
-                disabled={isSyncing || !onSyncNow}
-                aria-label="Sinkronkan SCELE sekarang"
-                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--brand-primary)] px-3 text-[13px] font-medium text-white transition-opacity duration-150 hover:opacity-92 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
-              >
-                <RefreshSyncIcon spinning={isSyncing && !shouldReduceMotion} />
-                <span>{isSyncing ? "Sinkron..." : "Sync"}</span>
-              </button>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "h-2.5 w-2.5 shrink-0 rounded-full",
+                  lmsStatus.lastError ? "bg-[var(--danger)]" : "bg-[var(--success)]"
+                )}
+              />
             </div>
           ) : (
             <button
@@ -418,16 +386,42 @@ export function SceleHighlightCard({
           <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--text)]">
             {cardTitle}
           </h2>
-          <Link
-            to={data.href}
-            className="group inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--text)] transition-[background-color,border-color,color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
-          >
-            <span>{data.ctaLabel}</span>
-            <ArrowUpRightIcon />
-          </Link>
+          {isConnected ? (
+            <Link
+              to="/assignments"
+              className="group inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--text)] transition-[background-color,border-color,color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
+            >
+              <span>Lihat Tugas</span>
+              <ArrowUpRightIcon />
+            </Link>
+          ) : isAuthenticated ? (
+            <button
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById("scele-activation-card")
+                  ?.scrollIntoView({
+                    behavior: shouldReduceMotion ? "auto" : "smooth",
+                    block: "center",
+                  })
+              }
+              className="group inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--text)] transition-[background-color,border-color,color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
+            >
+              <span>Aktifkan SCELE</span>
+              <ArrowUpRightIcon />
+            </button>
+          ) : (
+            <Link
+              to={data.href}
+              className="group inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[13px] font-medium text-[var(--text)] transition-[background-color,border-color,color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
+            >
+              <span>{data.ctaLabel}</span>
+              <ArrowUpRightIcon />
+            </Link>
+          )}
         </div>
-        <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
-          {cardDescription}
+        <p className="mt-1.5 truncate text-[13px] text-[var(--text-muted)]">
+          {cardStatusLine}
         </p>
       </div>
     </section>

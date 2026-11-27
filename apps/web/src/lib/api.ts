@@ -1,6 +1,8 @@
 import type {
   Assignment,
   AssignmentStatus,
+  AuthLogoutResponse,
+  AuthMeResponse,
   Course,
   CoursesListResponse,
   CreateAssignmentInput,
@@ -9,6 +11,8 @@ import type {
   LmsStatusResponse,
   LmsSyncResponse,
   SceleLoginInput,
+  SceleTokenInput,
+  SsoUser,
   UpdateAssignmentInput,
   UpdateCourseInput,
 } from "@ddp/shared";
@@ -27,6 +31,7 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
+    credentials: "include",
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -62,16 +67,54 @@ export interface HealthResponse {
 export const api = {
   health: () => request<HealthResponse>("/api/health"),
 
+  auth: {
+    me: () => request<AuthMeResponse>("/api/auth/me"),
+    login: (input: SceleLoginInput) =>
+      request<{ ok: boolean; user: SsoUser; sync: LmsSyncResponse }>(
+        "/api/auth/login",
+        {
+          method: "POST",
+          body: JSON.stringify(input),
+        }
+      ),
+    logout: () =>
+      request<AuthLogoutResponse>("/api/auth/logout", {
+        method: "POST",
+      }),
+    getSsoLoginUrl: (nextPath = "/") =>
+      `/api/auth/sso/login?next=${encodeURIComponent(nextPath)}`,
+  },
+
   courses: {
     list: ((
-      scope?: "current" | "all" | { queryKey: readonly unknown[] }
+      arg?:
+        | "current"
+        | "all"
+        | { scope?: "current" | "all"; includeExcluded?: boolean }
+        | { queryKey: readonly unknown[] }
     ) => {
-      const validScope =
-        scope === "current" || scope === "all" ? scope : undefined;
-      const query = validScope ? `?scope=${encodeURIComponent(validScope)}` : "";
-      return request<CoursesListResponse>(`/api/courses${query}`);
+      const params = new URLSearchParams();
+      if (arg === "current" || arg === "all") {
+        params.set("scope", arg);
+      } else if (arg && typeof arg === "object" && !("queryKey" in arg)) {
+        if (arg.scope === "current" || arg.scope === "all") {
+          params.set("scope", arg.scope);
+        }
+        if (arg.includeExcluded) {
+          params.set("includeExcluded", "true");
+        }
+      }
+      const query = params.toString();
+      return request<CoursesListResponse>(
+        `/api/courses${query ? `?${query}` : ""}`
+      );
     }) as {
-      (scope?: "current" | "all"): Promise<CoursesListResponse>;
+      (
+        arg?:
+          | "current"
+          | "all"
+          | { scope?: "current" | "all"; includeExcluded?: boolean }
+      ): Promise<CoursesListResponse>;
       (context: {
         queryKey: readonly unknown[];
       }): Promise<CoursesListResponse>;
@@ -125,6 +168,14 @@ export const api = {
     loginScele: (input: SceleLoginInput) =>
       request<{ ok: boolean; status: LmsStatusResponse; sync: LmsSyncResponse }>(
         "/api/lms/scele/login",
+        {
+          method: "POST",
+          body: JSON.stringify(input),
+        }
+      ),
+    connectSceleToken: (input: SceleTokenInput) =>
+      request<{ ok: boolean; status: LmsStatusResponse; sync: LmsSyncResponse }>(
+        "/api/lms/scele/token",
         {
           method: "POST",
           body: JSON.stringify(input),

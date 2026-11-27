@@ -10,6 +10,9 @@ export const courses = sqliteTable("courses", {
   isCurrentSemester: integer("is_current_semester", { mode: "boolean" })
     .notNull()
     .default(true),
+  isExcluded: integer("is_excluded", { mode: "boolean" })
+    .notNull()
+    .default(false),
   credits: integer("credits").notNull(),
   numericScore: real("numeric_score"),
   letterGrade: text("letter_grade").$type<LetterGrade>(),
@@ -59,4 +62,26 @@ export const lmsConnections = sqliteTable("lms_connections", {
   status: text("status", { enum: ["disconnected", "connected", "error"] })
     .notNull()
     .default("disconnected"),
+});
+
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  username: text("username").notNull().unique(),
+  fullName: text("full_name").notNull(),
+  npm: text("npm"),
+  kdOrg: text("kd_org"),
+  faculty: text("faculty"),
+  studyProgram: text("study_program"),
+  role: text("role").notNull().default("mahasiswa"),
+  lastLoginAt: integer("last_login_at").notNull(),
+  createdAt: integer("created_at").notNull(),
+});
+
+export const sessions = sqliteTable("sessions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  expiresAt: integer("expires_at").notNull(),
+  createdAt: integer("created_at").notNull(),
 });

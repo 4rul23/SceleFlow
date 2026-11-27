@@ -1,9 +1,13 @@
 import crypto from "node:crypto";
 import { resolveCourseGrade, type LmsSyncResponse } from "@ddp/shared";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "../db";
-import { assignments, courses, lmsConnections } from "../db/schema";
-import { SceleAuthError, sceleAdapter } from "./scele-adapter";
+import { assignments, courses, lmsConnections, users } from "../db/schema";
+import {
+  SceleAuthError,
+  parseEntryYearFromNpm,
+  sceleAdapter,
+} from "./scele-adapter";
 
 let inFlightSync: Promise<LmsSyncResponse> | null = null;
 let autoSyncTimer: ReturnType<typeof setInterval> | null = null;
@@ -19,15 +23,36 @@ async function runSceleSync(): Promise<LmsSyncResponse> {
     return {
       ok: false,
       code: "LMS_NOT_CONNECTED",
-      message: "Hubungkan akun SCELE terlebih dahulu di halaman Integrasi LMS.",
+      message: "Masuk dengan akun UI terlebih dahulu melalui halaman /login.",
     };
   }
 
   try {
+    const matchedUser = connection.username
+      ? (
+          await db
+            .select({ npm: users.npm })
+            .from(users)
+            .where(eq(users.username, connection.username))
+            .limit(1)
+        )[0]
+      : undefined;
+    const fallbackUser =
+      matchedUser ??
+      (
+        await db
+          .select({ npm: users.npm })
+          .from(users)
+          .orderBy(desc(users.lastLoginAt))
+          .limit(1)
+      )[0];
+    const entryYear = parseEntryYearFromNpm(fallbackUser?.npm);
+
     const syncData = await sceleAdapter.fetchSyncData({
       baseUrl: connection.baseUrl,
       token: connection.token,
       userId: connection.lmsUserId ?? undefined,
+      entryYear,
     });
 
     const now = Date.now();
@@ -60,8 +85,9 @@ async function runSceleSync(): Promise<LmsSyncResponse> {
         await db
           .update(courses)
           .set({
-            code: syncedCourse.code || existing.code,
+            code: syncedCourse.code,
             name: syncedCourse.name,
+            semester: syncedCourse.semester,
             semesterLabel: syncedCourse.semesterLabel,
             isCurrentSemester: syncedCourse.isCurrentSemester,
             numericScore: grade.numericScore,
@@ -85,6 +111,7 @@ async function runSceleSync(): Promise<LmsSyncResponse> {
           semester: syncedCourse.semester,
           semesterLabel: syncedCourse.semesterLabel,
           isCurrentSemester: syncedCourse.isCurrentSemester,
+          isExcluded: Boolean(syncedCourse.isPreEntryAudit),
           credits: syncedCourse.credits || 3,
           numericScore: grade.numericScore,
           letterGrade: grade.letterGrade,
@@ -226,4 +253,29 @@ export async function startAutoSyncScheduler(): Promise<void> {
   ) {
     rescheduleAutoSync(connection.autoSyncIntervalMinutes);
   }
+}
+
+export function triggerAutoSyncIfStale(staleMs = 5 * 60 * 1000): void {
+  if (inFlightSync) {
+    return;
+  }
+
+  void (async () => {
+    const [connection] = await db
+      .select()
+      .from(lmsConnections)
+      .where(eq(lmsConnections.provider, "moodle"))
+      .limit(1);
+
+    if (!connection || !connection.token || connection.status === "disconnected") {
+      return;
+    }
+
+    const lastSynced = connection.lastSyncedAt ?? 0;
+    if (Date.now() - lastSynced >= staleMs) {
+      await syncSceleNow();
+    }
+  })().catch((err) => {
+    console.error("Background auto-sync check failed:", err);
+  });
 }

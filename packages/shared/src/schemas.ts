@@ -28,6 +28,7 @@ export const courseSchema = z.object({
   semester: z.number().int(),
   semesterLabel: z.string().nullable(),
   isCurrentSemester: z.boolean(),
+  isExcluded: z.boolean().default(false),
   credits: z.number().int(),
   numericScore: z.number().nullable(),
   letterGrade: letterGradeSchema.nullable(),
@@ -45,6 +46,7 @@ const courseBaseFields = {
   semester: z.coerce.number().int().min(1).max(14),
   semesterLabel: z.string().trim().max(80).nullable(),
   isCurrentSemester: z.boolean(),
+  isExcluded: z.boolean(),
   credits: z.coerce.number().int().min(1).max(12),
   numericScore: z.union([z.null(), z.coerce.number().min(0).max(100)]),
   letterGrade: letterGradeSchema.nullable(),
@@ -56,6 +58,7 @@ export const createCourseSchema = z.object({
   semester: courseBaseFields.semester.optional().default(1),
   semesterLabel: courseBaseFields.semesterLabel.optional().default(null),
   isCurrentSemester: courseBaseFields.isCurrentSemester.optional().default(true),
+  isExcluded: courseBaseFields.isExcluded.optional().default(false),
   credits: courseBaseFields.credits,
   numericScore: courseBaseFields.numericScore.optional().default(null),
   letterGrade: courseBaseFields.letterGrade.optional().default(null),
@@ -69,6 +72,7 @@ export const updateCourseSchema = z.object({
   semester: courseBaseFields.semester.optional(),
   semesterLabel: courseBaseFields.semesterLabel.optional(),
   isCurrentSemester: courseBaseFields.isCurrentSemester.optional(),
+  isExcluded: courseBaseFields.isExcluded.optional(),
   credits: courseBaseFields.credits.optional(),
   numericScore: courseBaseFields.numericScore.optional(),
   letterGrade: courseBaseFields.letterGrade.optional(),
@@ -139,6 +143,14 @@ export const sceleLoginSchema = z.object({
 
 export type SceleLoginInput = z.input<typeof sceleLoginSchema>;
 
+export const sceleTokenSchema = z.object({
+  baseUrl: z.string().trim().url().default("https://scele.cs.ui.ac.id"),
+  token: z.string().trim().min(8).max(256),
+  autoSyncIntervalMinutes: z.number().int().min(0).max(1440).default(30),
+});
+
+export type SceleTokenInput = z.infer<typeof sceleTokenSchema>;
+
 export const lmsSettingsSchema = z.object({
   autoSyncIntervalMinutes: z.union([
     z.literal(0),
@@ -162,6 +174,7 @@ export interface CoursesListResponse {
   activeSemesterLabel: string | null;
   currentSemesterSummary: GpaSummary;
   allTimeSummary: GpaSummary;
+  excludedCount?: number;
 }
 
 export interface SupportedLmsProviderInfo {
@@ -194,4 +207,31 @@ export interface LmsSyncResponse {
   syncedAssignments?: number;
   gradedCourses?: number;
   syncedAt?: number;
+}
+
+export const ssoUserSchema = z.object({
+  id: z.string(),
+  username: z.string(),
+  fullName: z.string(),
+  npm: z.string().nullable(),
+  kdOrg: z.string().nullable(),
+  faculty: z.string().nullable(),
+  studyProgram: z.string().nullable(),
+  role: z.string(),
+  initials: z.string(),
+  lastLoginAt: z.number().int(),
+});
+
+export type SsoUser = z.infer<typeof ssoUserSchema>;
+
+export interface AuthMeResponse {
+  authenticated: boolean;
+  user: SsoUser | null;
+  ssoLoginUrl: string;
+  casBaseUrl: string;
+}
+
+export interface AuthLogoutResponse {
+  ok: boolean;
+  ssoLogoutUrl: string;
 }

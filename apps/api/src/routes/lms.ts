@@ -1,6 +1,7 @@
 import {
   lmsSettingsSchema,
   sceleLoginSchema,
+  sceleTokenSchema,
   type LmsStatusResponse,
   type SupportedLmsProviderInfo,
 } from "@ddp/shared";
@@ -9,7 +10,11 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "../db";
 import { lmsConnections } from "../db/schema";
-import { SceleAuthError, sceleAdapter } from "../lms/scele-adapter";
+import {
+  SceleAuthError,
+  sceleAdapter,
+  type SceleLoginResult,
+} from "../lms/scele-adapter";
 import {
   rescheduleAutoSync,
   stopAutoSyncScheduler,
@@ -82,6 +87,57 @@ function buildLmsStatus(
   };
 }
 
+async function persistSceleConnectionAndSync(
+  loginResult: SceleLoginResult,
+  autoSyncIntervalMinutes: number
+) {
+  await db
+    .insert(lmsConnections)
+    .values({
+      id: SCELE_CONNECTION_ID,
+      provider: "moodle",
+      baseUrl: loginResult.baseUrl,
+      username: loginResult.username,
+      fullName: loginResult.fullName,
+      lmsUserId: loginResult.userId,
+      token: loginResult.token,
+      autoSyncIntervalMinutes,
+      activeSemesterLabel: null,
+      lastSyncedAt: null,
+      lastError: null,
+      status: "connected",
+    })
+    .onConflictDoUpdate({
+      target: lmsConnections.id,
+      set: {
+        provider: "moodle",
+        baseUrl: loginResult.baseUrl,
+        username: loginResult.username,
+        fullName: loginResult.fullName,
+        lmsUserId: loginResult.userId,
+        token: loginResult.token,
+        autoSyncIntervalMinutes,
+        lastError: null,
+        status: "connected",
+      },
+    });
+
+  rescheduleAutoSync(autoSyncIntervalMinutes);
+  const sync = await syncSceleNow();
+
+  const [updated] = await db
+    .select()
+    .from(lmsConnections)
+    .where(eq(lmsConnections.id, SCELE_CONNECTION_ID))
+    .limit(1);
+
+  return {
+    ok: true as const,
+    status: buildLmsStatus(updated),
+    sync,
+  };
+}
+
 export const lmsRoute = new Hono()
   .get("/status", async (c) => {
     const [connection] = await db.select().from(lmsConnections).limit(1);
@@ -90,7 +146,7 @@ export const lmsRoute = new Hono()
   .post("/scele/login", zValidator("json", sceleLoginSchema), async (c) => {
     const body = c.req.valid("json");
 
-    let loginResult;
+    let loginResult: SceleLoginResult;
     try {
       loginResult = await sceleAdapter.login({
         baseUrl: body.baseUrl,
@@ -112,51 +168,41 @@ export const lmsRoute = new Hono()
       );
     }
 
-    await db
-      .insert(lmsConnections)
-      .values({
-        id: SCELE_CONNECTION_ID,
-        provider: "moodle",
-        baseUrl: loginResult.baseUrl,
-        username: loginResult.username,
-        fullName: loginResult.fullName,
-        lmsUserId: loginResult.userId,
-        token: loginResult.token,
-        autoSyncIntervalMinutes: body.autoSyncIntervalMinutes,
-        activeSemesterLabel: null,
-        lastSyncedAt: null,
-        lastError: null,
-        status: "connected",
-      })
-      .onConflictDoUpdate({
-        target: lmsConnections.id,
-        set: {
-          provider: "moodle",
-          baseUrl: loginResult.baseUrl,
-          username: loginResult.username,
-          fullName: loginResult.fullName,
-          lmsUserId: loginResult.userId,
-          token: loginResult.token,
-          autoSyncIntervalMinutes: body.autoSyncIntervalMinutes,
-          lastError: null,
-          status: "connected",
-        },
+    const result = await persistSceleConnectionAndSync(
+      loginResult,
+      body.autoSyncIntervalMinutes
+    );
+    return c.json(result);
+  })
+  .post("/scele/token", zValidator("json", sceleTokenSchema), async (c) => {
+    const body = c.req.valid("json");
+
+    let loginResult: SceleLoginResult;
+    try {
+      loginResult = await sceleAdapter.loginWithToken({
+        baseUrl: body.baseUrl,
+        token: body.token,
       });
+    } catch (err) {
+      const statusCode = err instanceof SceleAuthError ? 401 : 502;
+      return c.json(
+        {
+          ok: false,
+          code: err instanceof SceleAuthError ? err.code : "SCELE_LOGIN_FAILED",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Gagal memverifikasi token SCELE.",
+        },
+        statusCode
+      );
+    }
 
-    rescheduleAutoSync(body.autoSyncIntervalMinutes);
-    const sync = await syncSceleNow();
-
-    const [updated] = await db
-      .select()
-      .from(lmsConnections)
-      .where(eq(lmsConnections.id, SCELE_CONNECTION_ID))
-      .limit(1);
-
-    return c.json({
-      ok: true,
-      status: buildLmsStatus(updated),
-      sync,
-    });
+    const result = await persistSceleConnectionAndSync(
+      loginResult,
+      body.autoSyncIntervalMinutes
+    );
+    return c.json(result);
   })
   .post("/sync", async (c) => {
     const [connection] = await db

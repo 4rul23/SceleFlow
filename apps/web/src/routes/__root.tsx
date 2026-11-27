@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import type { Assignment } from "@ddp/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createRootRoute,
   Link,
@@ -10,10 +11,14 @@ import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SceleFlowLogo } from "@/components/brand/SceleFlowLogo";
 import { PixelDitherBackdrop } from "@/components/dashboard/PixelDitherBackdrop";
+import {
+  DEMO_SEMESTER1_NOTIFICATIONS,
+  DEMO_SEMESTER1_SEARCH_ENTRIES,
+} from "@/data/demo-semester1";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-type NavRoute = "/" | "/all-time" | "/assignments" | "/gpa" | "/lms";
+type NavRoute = "/" | "/all-time" | "/assignments" | "/gpa";
 
 interface NavItem {
   to: NavRoute;
@@ -27,7 +32,7 @@ interface NotificationItem {
   detail: string;
   time: string;
   to: NavRoute;
-  tone: "primary" | "secondary" | "success";
+  tone: "primary" | "secondary" | "success" | "danger";
   read: boolean;
 }
 
@@ -50,66 +55,49 @@ const POPOVER_TRANSITION = {
   ease: [0.22, 1, 0.36, 1] as const,
 };
 
-const PREVIEW_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: "notif-tp3",
-    title: "CSGE601020 · TP 3 dinilai 94/100",
-    detail: "Dasar-Dasar Pemrograman 2 · Nilai akhir diperbarui",
-    time: "12 menit lalu",
-    to: "/gpa",
-    tone: "success",
-    read: false,
-  },
-  {
-    id: "notif-lab6",
-    title: "Tenggat < 48 jam: Lab 6 Tree & Heap",
-    detail: "Struktur Data & Algoritma · Kumpulkan di SCELE",
-    time: "2 jam lalu",
-    to: "/assignments",
-    tone: "secondary",
-    read: false,
-  },
-  {
-    id: "notif-sync",
-    title: "Sinkronisasi SCELE siap dijalankan",
-    detail: "Periksa status adapter mata kuliah & tugas lokal",
-    time: "Hari ini",
-    to: "/lms",
-    tone: "primary",
-    read: false,
-  },
-];
+const DUE_DATE_FORMATTER = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
 
-const PREVIEW_SEARCH_ENTRIES: SearchEntry[] = [
-  {
-    id: "preview-ddp2",
-    title: "Dasar-Dasar Pemrograman 2 (CSGE601020)",
-    subtitle: "Skor rata-rata 92 · 4 SKS",
-    category: "Matkul",
-    to: "/gpa",
-  },
-  {
-    id: "preview-sda",
-    title: "Struktur Data & Algoritma (CSGE602040)",
-    subtitle: "Lab 6 Tree & Heap · Tenggat < 48 jam",
-    category: "Tugas",
+function formatAssignmentNotification(
+  task: Assignment,
+  nowMs: number,
+  read: boolean
+): NotificationItem {
+  const dueMs = task.dueAt ? Date.parse(task.dueAt) : Number.NaN;
+  const hasValidDue = Number.isFinite(dueMs);
+
+  let time = "Tanpa tenggat";
+  let tone: NotificationItem["tone"] =
+    task.status === "in_progress" ? "primary" : "secondary";
+
+  if (hasValidDue) {
+    const formatted = DUE_DATE_FORMATTER.format(new Date(dueMs));
+    const diffMs = dueMs - nowMs;
+    if (diffMs < 0) {
+      time = `Terlewat · ${formatted}`;
+      tone = "danger";
+    } else if (diffMs <= 48 * 60 * 60 * 1000) {
+      time = `Segera · ${formatted}`;
+      tone = "danger";
+    } else {
+      time = `Tenggat ${formatted}`;
+    }
+  }
+
+  return {
+    id: `task-${task.id}`,
+    title: task.title,
+    detail: task.courseName,
+    time,
     to: "/assignments",
-  },
-  {
-    id: "preview-basdat",
-    title: "Basis Data (CSGE602070)",
-    subtitle: "Skor rata-rata 81 · 4 SKS",
-    category: "Matkul",
-    to: "/gpa",
-  },
-  {
-    id: "preview-scele",
-    title: "Integrasi SCELE Fasilkom UI",
-    subtitle: "Kelola status adapter & sinkronisasi LMS",
-    category: "LMS",
-    to: "/lms",
-  },
-];
+    tone,
+    read,
+  };
+}
 
 const NAV_ITEMS: NavItem[] = [
   {
@@ -131,7 +119,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     to: "/all-time",
-    label: "All-Time",
+    label: "Statistik",
     icon: (className) => (
       <svg
         viewBox="0 0 20 20"
@@ -193,26 +181,6 @@ const NAV_ITEMS: NavItem[] = [
       </svg>
     ),
   },
-  {
-    to: "/lms",
-    label: "Integrasi LMS",
-    icon: (className) => (
-      <svg
-        viewBox="0 0 20 20"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-        className={cn("h-[17px] w-[17px] shrink-0", className)}
-      >
-        <path d="M10 3L3.5 6.5 10 10l6.5-3.5L10 3z" />
-        <path d="M3.5 10L10 13.5 16.5 10" />
-        <path d="M3.5 13.5L10 17l6.5-3.5" />
-      </svg>
-    ),
-  },
 ];
 
 function ThemeIcon({ darkMode }: { darkMode: boolean }) {
@@ -254,7 +222,21 @@ export const Route = createRootRoute({
   component: RootLayout,
 });
 
+function mapSsoErrorMessage(code: string): string {
+  if (code === "missing_ticket") {
+    return "Login SSO UI dibatalkan atau tiket CAS tidak ditemukan.";
+  }
+  if (code === "cas_unreachable") {
+    return "Server CAS sso.ui.ac.id sedang tidak dapat dijangkau dari backend.";
+  }
+  if (code === "validation_failed") {
+    return "Validasi tiket SSO UI gagal. Silakan coba masuk kembali.";
+  }
+  return "Autentikasi SSO UI tidak berhasil diselesaikan.";
+}
+
 function RootLayout() {
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
@@ -269,15 +251,50 @@ function RootLayout() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(
-    PREVIEW_NOTIFICATIONS
-  );
+  const [ssoErrorMsg, setSsoErrorMsg] = useState<string | null>(null);
+  const [readNotificationIds, setReadNotificationIds] = useState<
+    Record<string, true>
+  >({});
 
   const searchWrapRef = useRef<HTMLDivElement>(null);
   const notifWrapRef = useRef<HTMLDivElement>(null);
   const profileWrapRef = useRef<HTMLDivElement>(null);
 
+  const authQuery = useQuery({
+    queryKey: ["auth-me"],
+    queryFn: api.auth.me,
+    retry: false,
+    staleTime: 60_000,
+  });
+
+  const logoutMutation = useMutation({
+    mutationFn: api.auth.logout,
+    onSuccess: async () => {
+      setProfileOpen(false);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["auth-me"] }),
+        queryClient.invalidateQueries({ queryKey: ["courses"] }),
+        queryClient.invalidateQueries({ queryKey: ["assignments"] }),
+        queryClient.invalidateQueries({ queryKey: ["lms-status"] }),
+      ]);
+    },
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    const errorCode = url.searchParams.get("sso_error");
+    if (errorCode) {
+      setSsoErrorMsg(mapSsoErrorMessage(errorCode));
+      url.searchParams.delete("sso_error");
+      window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+    }
+  }, []);
+
+  const authUser = authQuery.data?.authenticated ? authQuery.data.user : null;
+
   const liveSearchEnabled =
+    Boolean(authUser) ||
     searchOpen ||
     (mobileMenuOpen && searchQuery.trim().length > 0) ||
     pathname !== "/";
@@ -340,6 +357,37 @@ function RootLayout() {
     };
   }, []);
 
+  const notifications = useMemo<NotificationItem[]>(() => {
+    if (!authUser) {
+      return DEMO_SEMESTER1_NOTIFICATIONS.map((item) => ({
+        ...item,
+        read: Boolean(readNotificationIds[item.id]),
+      }));
+    }
+
+    const activeTasks = (assignmentsQuery.data?.assignments ?? []).filter(
+      (task) => task.status !== "done"
+    );
+
+    const sortedTasks = [...activeTasks].sort((a, b) => {
+      const aDue = a.dueAt ? Date.parse(a.dueAt) : Number.POSITIVE_INFINITY;
+      const bDue = b.dueAt ? Date.parse(b.dueAt) : Number.POSITIVE_INFINITY;
+      const aTime = Number.isFinite(aDue) ? aDue : Number.POSITIVE_INFINITY;
+      const bTime = Number.isFinite(bDue) ? bDue : Number.POSITIVE_INFINITY;
+      return aTime - bTime;
+    });
+
+    const nowMs = Date.now();
+    return sortedTasks.slice(0, 6).map((task) => {
+      const id = `task-${task.id}`;
+      return formatAssignmentNotification(
+        task,
+        nowMs,
+        Boolean(readNotificationIds[id])
+      );
+    });
+  }, [authUser, assignmentsQuery.data?.assignments, readNotificationIds]);
+
   const searchEntries = useMemo<SearchEntry[]>(() => {
     const liveEntries: SearchEntry[] = [];
 
@@ -347,7 +395,7 @@ function RootLayout() {
       liveEntries.push({
         id: `course-${course.id}`,
         title: course.code ? `${course.name} (${course.code})` : course.name,
-        subtitle: `Semester ${course.semester} · ${course.credits} SKS`,
+        subtitle: `Sem ${course.semester} · ${course.credits} SKS`,
         category: "Matkul",
         to: "/gpa",
       });
@@ -363,10 +411,11 @@ function RootLayout() {
       });
     }
 
-    const base =
-      liveEntries.length > 0
+    const base: ReadonlyArray<SearchEntry> = authUser
+      ? liveEntries
+      : liveEntries.length > 0
         ? liveEntries
-        : PREVIEW_SEARCH_ENTRIES;
+        : DEMO_SEMESTER1_SEARCH_ENTRIES;
 
     const trimmed = searchQuery.trim().toLowerCase();
     if (!trimmed) {
@@ -381,7 +430,12 @@ function RootLayout() {
           entry.category.toLowerCase().includes(trimmed)
       )
       .slice(0, 6);
-  }, [assignmentsQuery.data?.assignments, coursesQuery.data?.courses, searchQuery]);
+  }, [
+    assignmentsQuery.data?.assignments,
+    authUser,
+    coursesQuery.data?.courses,
+    searchQuery,
+  ]);
 
   const unreadCount = notifications.filter((item) => !item.read).length;
 
@@ -410,32 +464,57 @@ function RootLayout() {
   }
 
   function markAllRead() {
-    setNotifications((prev) => prev.map((item) => ({ ...item, read: true })));
+    setReadNotificationIds((prev) => {
+      const next = { ...prev };
+      for (const item of notifications) {
+        next[item.id] = true;
+      }
+      return next;
+    });
   }
 
   function handleNotificationSelect(item: NotificationItem) {
-    setNotifications((prev) =>
-      prev.map((entry) =>
-        entry.id === item.id ? { ...entry, read: true } : entry
-      )
-    );
+    setReadNotificationIds((prev) => ({ ...prev, [item.id]: true }));
     setNotificationsOpen(false);
     void navigate({ to: item.to });
   }
+
+  const isLoginRoute = pathname === "/login";
 
   return (
     <MotionConfig reducedMotion="user">
       <div className="relative min-h-screen bg-[var(--bg)] text-[var(--text)]">
         <PixelDitherBackdrop />
 
-        <header className="relative z-20 mx-auto w-full max-w-[1440px] px-4 pt-4 pb-2 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between gap-3">
+        {isLoginRoute ? (
+          <main className="relative z-10 mx-auto flex min-h-screen w-full max-w-[1440px] flex-col items-center justify-center px-4 py-8 sm:px-6">
+            {ssoErrorMsg ? (
+              <div
+                role="alert"
+                className="card-studio mb-4 flex w-full max-w-[440px] flex-wrap items-center justify-between gap-3 border border-[var(--danger)]/35 px-4 py-3 text-[13px] text-[var(--danger)]"
+              >
+                <span>{ssoErrorMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => setSsoErrorMsg(null)}
+                  className="cursor-pointer rounded-full px-3 py-1 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
+                >
+                  Tutup
+                </button>
+              </div>
+            ) : null}
+            <Outlet />
+          </main>
+        ) : (
+          <>
+            <header className="relative z-20 mx-auto w-full max-w-[1440px] px-4 pt-4 pb-2 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between gap-2 sm:gap-3">
             <div className="flex min-w-0 items-center gap-3 xl:gap-6">
               <Link
                 to="/"
-                className="inline-flex shrink-0 items-center rounded-full pr-1 transition-opacity duration-200 hover:opacity-90"
+                className="inline-flex shrink-0 items-center rounded-full pr-0.5 transition-opacity duration-200 hover:opacity-90 sm:pr-1"
               >
-                <SceleFlowLogo />
+                <SceleFlowLogo className="gap-2 sm:gap-2.5 [&>span]:text-[18.5px] sm:[&>span]:text-[21px]" />
               </Link>
 
               <nav
@@ -477,7 +556,7 @@ function RootLayout() {
               </nav>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <div ref={searchWrapRef} className="relative hidden sm:block">
                 <form
                   onSubmit={handleSearchSubmit}
@@ -502,7 +581,7 @@ function RootLayout() {
                     value={searchQuery}
                     onFocus={() => setSearchOpen(true)}
                     onChange={(e) => handleSearchChange(e.target.value)}
-                    placeholder="Cari matkul atau tugas..."
+                    placeholder="Cari..."
                     aria-label="Cari matkul atau tugas"
                     className="w-full min-w-0 bg-transparent text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
                   />
@@ -544,13 +623,13 @@ function RootLayout() {
                       className="card-studio absolute right-0 z-50 mt-2 w-80 origin-top-right border border-[var(--border)] p-2"
                     >
                       <div className="px-3 py-1.5 text-[13px] font-semibold text-[var(--text-muted)]">
-                        {searchQuery.trim()
-                          ? "Hasil yang cocok"
-                          : "Akses cepat matkul & tugas"}
+                        {searchQuery.trim() ? "Hasil" : "Akses cepat"}
                       </div>
                       {searchEntries.length === 0 ? (
                         <p className="px-3 py-3 text-[13px] text-[var(--text-muted)]">
-                          Tidak ada matkul atau tugas untuk "{searchQuery}".
+                          {searchQuery.trim()
+                            ? `Tidak ada hasil untuk "${searchQuery}".`
+                            : "Belum ada data."}
                         </p>
                       ) : (
                         <ul className="space-y-1">
@@ -568,7 +647,7 @@ function RootLayout() {
                                   <div className="truncate text-[13.5px] font-medium text-[var(--text)]">
                                     {entry.title}
                                   </div>
-                                  <div className="truncate text-[13px] text-[var(--text-muted)]">
+                                  <div className="truncate tabular-nums text-[13px] text-[var(--text-muted)]">
                                     {entry.subtitle}
                                   </div>
                                 </div>
@@ -595,8 +674,8 @@ function RootLayout() {
                   }}
                   aria-expanded={notificationsOpen}
                   aria-haspopup="dialog"
-                  aria-label="Notifikasi SCELE"
-                  className="relative inline-flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[background-color,color,box-shadow] duration-200 hover:shadow-[0_4px_12px_rgba(17,18,22,0.08)]"
+                  aria-label="Notifikasi tugas dan SCELE"
+                  className="relative inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[background-color,color,box-shadow] duration-200 hover:shadow-[0_4px_12px_rgba(17,18,22,0.08)] sm:h-[42px] sm:w-[42px]"
                 >
                   <svg
                     viewBox="0 0 20 20"
@@ -606,7 +685,7 @@ function RootLayout() {
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     aria-hidden="true"
-                    className="h-[18px] w-[18px]"
+                    className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]"
                   >
                     <path d="M15 7.5a5 5 0 0 0-10 0c0 4.5-1.75 6-1.75 6h13.5S15 12 15 7.5z" />
                     <path d="M8.5 16.5a1.65 1.65 0 0 0 3 0" />
@@ -614,7 +693,7 @@ function RootLayout() {
                   {unreadCount > 0 ? (
                     <span
                       aria-hidden="true"
-                      className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-[var(--brand-secondary)] ring-2 ring-[var(--surface)]"
+                      className="absolute top-2 right-2 h-2 w-2 rounded-full bg-[var(--brand-secondary)] ring-2 ring-[var(--surface)] sm:top-2.5 sm:right-2.5"
                     />
                   ) : null}
                 </button>
@@ -628,13 +707,13 @@ function RootLayout() {
                       exit={{ opacity: 0, y: -6, scale: 0.97 }}
                       transition={POPOVER_TRANSITION}
                       role="dialog"
-                      aria-label="Notifikasi SCELE"
+                      aria-label="Notifikasi tugas dan SCELE"
                       className="card-studio absolute right-0 z-50 mt-2 w-80 origin-top-right border border-[var(--border)] p-3 sm:w-96"
                     >
                       <div className="flex items-center justify-between gap-2 px-1 pb-2">
-                        <span className="text-[14px] font-semibold text-[var(--text)]">
-                          Notifikasi SCELE
-                        </span>
+                        <div className="text-[14px] font-semibold text-[var(--text)]">
+                          {authUser ? "Pengingat Tugas" : "Notifikasi Demo"}
+                        </div>
                         <button
                           type="button"
                           onClick={markAllRead}
@@ -645,43 +724,80 @@ function RootLayout() {
                         </button>
                       </div>
 
-                      <ul className="space-y-1.5">
-                        {notifications.map((item) => (
-                          <li key={item.id}>
-                            <button
-                              type="button"
-                              onClick={() => handleNotificationSelect(item)}
-                              className={cn(
-                                "flex w-full cursor-pointer items-start gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--surface-muted)]",
-                                !item.read && "bg-[var(--surface-muted)]/60"
-                              )}
-                            >
-                              <span
-                                aria-hidden="true"
+                      {authUser && assignmentsQuery.isLoading ? (
+                        <p className="px-2 py-4 text-[13px] text-[var(--text-muted)]">
+                          Memuat...
+                        </p>
+                      ) : notifications.length === 0 ? (
+                        <div className="rounded-2xl bg-[var(--surface-muted)]/60 px-3 py-3 text-[13px] text-[var(--text-muted)]">
+                          <p className="font-medium text-[var(--text)]">
+                            Semua tugas selesai
+                          </p>
+                          <Link
+                            to="/assignments"
+                            onClick={() => setNotificationsOpen(false)}
+                            className="mt-1.5 inline-flex font-medium text-[var(--brand-primary)] hover:underline"
+                          >
+                            Lihat tugas
+                          </Link>
+                        </div>
+                      ) : (
+                        <ul className="space-y-1.5">
+                          {notifications.map((item) => (
+                            <li key={item.id}>
+                              <button
+                                type="button"
+                                onClick={() => handleNotificationSelect(item)}
                                 className={cn(
-                                  "mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full",
-                                  item.tone === "success" && "bg-[var(--success)]",
-                                  item.tone === "secondary" &&
-                                    "bg-[var(--brand-secondary)]",
-                                  item.tone === "primary" &&
-                                    "bg-[var(--brand-primary)]"
+                                  "flex w-full cursor-pointer items-start gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--surface-muted)]",
+                                  !item.read && "bg-[var(--surface-muted)]/60"
                                 )}
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="text-[13.5px] font-semibold text-[var(--text)]">
-                                  {item.title}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    "mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full",
+                                    item.tone === "success" &&
+                                      "bg-[var(--success)]",
+                                    item.tone === "danger" &&
+                                      "bg-[var(--danger)]",
+                                    item.tone === "secondary" &&
+                                      "bg-[var(--brand-secondary)]",
+                                    item.tone === "primary" &&
+                                      "bg-[var(--brand-primary)]"
+                                  )}
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-[13.5px] font-semibold text-[var(--text)]">
+                                    {item.title}
+                                  </div>
+                                  <div className="mt-0.5 text-[13px] text-[var(--text-muted)]">
+                                    {item.detail}
+                                  </div>
+                                  <div className="mt-1 tabular-nums text-[13px] text-[var(--text-muted)]">
+                                    {item.time}
+                                  </div>
                                 </div>
-                                <div className="mt-0.5 text-[13px] text-[var(--text-muted)]">
-                                  {item.detail}
-                                </div>
-                                <div className="mt-1 text-[13px] text-[var(--text-muted)]">
-                                  {item.time}
-                                </div>
-                              </div>
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      {!authUser ? (
+                        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[var(--border)] px-1 pt-2.5 text-[13px]">
+                          <span className="text-[var(--text-muted)]">
+                            Masuk untuk pengingat asli
+                          </span>
+                          <Link
+                            to="/login"
+                            onClick={() => setNotificationsOpen(false)}
+                            className="shrink-0 font-semibold text-[var(--brand-primary)] hover:underline"
+                          >
+                            Masuk
+                          </Link>
+                        </div>
+                      ) : null}
                     </motion.div>
                   ) : null}
                 </AnimatePresence>
@@ -694,111 +810,116 @@ function RootLayout() {
                   darkMode ? "Aktifkan tema terang" : "Aktifkan tema gelap"
                 }
                 title={darkMode ? "Tema Terang" : "Tema Gelap"}
-                className="inline-flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[background-color,color,box-shadow] duration-200 hover:shadow-[0_4px_12px_rgba(17,18,22,0.08)]"
+                className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[background-color,color,box-shadow] duration-200 hover:shadow-[0_4px_12px_rgba(17,18,22,0.08)] sm:h-[42px] sm:w-[42px]"
               >
                 <ThemeIcon darkMode={darkMode} />
               </button>
 
-              <div ref={profileWrapRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileOpen((prev) => !prev);
-                    setNotificationsOpen(false);
-                    setSearchOpen(false);
-                  }}
-                  aria-expanded={profileOpen}
-                  aria-haspopup="dialog"
-                  aria-label="Profil mahasiswa Fasilkom UI"
-                  className="inline-flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--brand-aura)] text-[13.5px] font-bold tracking-tight text-[var(--brand-primary)] ring-2 ring-[var(--surface)] shadow-[0_1px_2px_rgba(15,23,42,0.06)] transition-[box-shadow,transform] duration-200 hover:shadow-[0_4px_12px_rgba(37,99,235,0.22)] dark:text-[var(--brand-tertiary)]"
-                >
-                  UI
-                </button>
+              {authUser ? (
+                <div ref={profileWrapRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen((prev) => !prev);
+                      setNotificationsOpen(false);
+                      setSearchOpen(false);
+                    }}
+                    aria-expanded={profileOpen}
+                    aria-haspopup="dialog"
+                    aria-label={`Profil ${authUser.fullName}`}
+                    className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--brand-aura)] text-[13px] font-bold tracking-tight text-[var(--brand-primary)] ring-2 ring-[var(--surface)] shadow-[0_1px_2px_rgba(15,23,42,0.06)] transition-[box-shadow,transform] duration-200 hover:shadow-[0_4px_12px_rgba(37,99,235,0.22)] dark:text-[var(--brand-tertiary)] sm:h-[42px] sm:w-[42px] sm:text-[13.5px]"
+                  >
+                    {authUser.initials}
+                  </button>
 
-                <AnimatePresence>
-                  {profileOpen ? (
-                    <motion.div
-                      key="profile-popover"
-                      initial={{ opacity: 0, y: -6, scale: 0.97 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -6, scale: 0.97 }}
-                      transition={POPOVER_TRANSITION}
-                      role="dialog"
-                      aria-label="Profil mahasiswa"
-                      className="card-studio absolute right-0 z-50 mt-2 w-64 origin-top-right border border-[var(--border)] p-3"
-                    >
-                      <div className="px-2 py-1.5">
-                        <div className="text-[14px] font-semibold text-[var(--text)]">
-                          Mahasiswa Fasilkom UI
+                  <AnimatePresence>
+                    {profileOpen ? (
+                      <motion.div
+                        key="profile-popover"
+                        initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                        transition={POPOVER_TRANSITION}
+                        role="dialog"
+                        aria-label="Profil mahasiswa"
+                        className="card-studio absolute right-0 z-50 mt-2 w-72 origin-top-right border border-[var(--border)] p-3"
+                      >
+                        <div className="px-2 py-1.5">
+                          <div className="text-[14px] font-semibold text-[var(--text)]">
+                            {authUser.fullName}
+                          </div>
+                          <div className="mt-0.5 tabular-nums text-[13px] text-[var(--text-muted)]">
+                            @{authUser.username}
+                            {authUser.npm ? ` · ${authUser.npm}` : ""}
+                          </div>
+                          {authUser.studyProgram || authUser.faculty ? (
+                            <div className="mt-0.5 text-[13px] text-[var(--text-muted)]">
+                              {authUser.studyProgram ?? authUser.faculty}
+                            </div>
+                          ) : null}
                         </div>
-                        <div className="text-[13px] text-[var(--text-muted)]">
-                          Semester Gasal 2025/2026
+                        <div className="my-2 h-px bg-[var(--border)]" />
+                        <div className="space-y-1">
+                          <Link
+                            to="/all-time"
+                            onClick={() => setProfileOpen(false)}
+                            className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13.5px] font-medium text-[var(--text)] transition-colors duration-150 hover:bg-[var(--surface-muted)]"
+                          >
+                            <span>Statistik</span>
+                            <svg
+                              viewBox="0 0 16 16"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.75"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                              className="h-3.5 w-3.5 text-[var(--text-muted)]"
+                            >
+                              <path d="M5 11L11 5M6 5h5v5" />
+                            </svg>
+                          </Link>
+                          <Link
+                            to="/gpa"
+                            onClick={() => setProfileOpen(false)}
+                            className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13.5px] font-medium text-[var(--text)] transition-colors duration-150 hover:bg-[var(--surface-muted)]"
+                          >
+                            <span>Nilai &amp; IPK</span>
+                            <svg
+                              viewBox="0 0 16 16"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.75"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                              className="h-3.5 w-3.5 text-[var(--text-muted)]"
+                            >
+                              <path d="M5 11L11 5M6 5h5v5" />
+                            </svg>
+                          </Link>
                         </div>
-                      </div>
-                      <div className="my-2 h-px bg-[var(--border)]" />
-                      <div className="space-y-1">
-                        <Link
-                          to="/all-time"
-                          onClick={() => setProfileOpen(false)}
-                          className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13.5px] font-medium text-[var(--text)] transition-colors duration-150 hover:bg-[var(--surface-muted)]"
+                        <div className="my-2 h-px bg-[var(--border)]" />
+                        <button
+                          type="button"
+                          disabled={logoutMutation.isPending}
+                          onClick={() => logoutMutation.mutate()}
+                          className="flex w-full cursor-pointer items-center justify-center rounded-full border border-[var(--danger)]/35 bg-[var(--surface)] px-3 py-2 text-[13px] font-medium text-[var(--danger)] transition-colors duration-150 hover:bg-[var(--danger)]/10 disabled:cursor-not-allowed disabled:opacity-60"
                         >
-                          <span>Statistik All-Time</span>
-                          <svg
-                            viewBox="0 0 16 16"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.75"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                            className="h-3.5 w-3.5 text-[var(--text-muted)]"
-                          >
-                            <path d="M5 11L11 5M6 5h5v5" />
-                          </svg>
-                        </Link>
-                        <Link
-                          to="/gpa"
-                          onClick={() => setProfileOpen(false)}
-                          className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13.5px] font-medium text-[var(--text)] transition-colors duration-150 hover:bg-[var(--surface-muted)]"
-                        >
-                          <span>Simulasi IPK</span>
-                          <svg
-                            viewBox="0 0 16 16"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.75"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                            className="h-3.5 w-3.5 text-[var(--text-muted)]"
-                          >
-                            <path d="M5 11L11 5M6 5h5v5" />
-                          </svg>
-                        </Link>
-                        <Link
-                          to="/lms"
-                          onClick={() => setProfileOpen(false)}
-                          className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13.5px] font-medium text-[var(--text)] transition-colors duration-150 hover:bg-[var(--surface-muted)]"
-                        >
-                          <span>Status Integrasi LMS</span>
-                          <svg
-                            viewBox="0 0 16 16"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.75"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                            className="h-3.5 w-3.5 text-[var(--text-muted)]"
-                          >
-                            <path d="M5 11L11 5M6 5h5v5" />
-                          </svg>
-                        </Link>
-                      </div>
-                    </motion.div>
-                  ) : null}
-                </AnimatePresence>
-              </div>
+                          {logoutMutation.isPending ? "Keluar..." : "Keluar"}
+                        </button>
+                      </motion.div>
+                    ) : null}
+                  </AnimatePresence>
+                </div>
+              ) : (
+                <Link
+                  to="/login"
+                  className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[var(--accent)] px-3 text-[13px] font-semibold text-[var(--accent-fg)] shadow-[0_1px_2px_rgba(15,23,42,0.08)] transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:opacity-92 sm:h-[42px] sm:px-4 sm:text-[13.5px]"
+                >
+                  Masuk
+                </Link>
+              )}
 
               <button
                 type="button"
@@ -806,7 +927,7 @@ function RootLayout() {
                 aria-expanded={mobileMenuOpen}
                 aria-controls="mobile-nav"
                 aria-label={mobileMenuOpen ? "Tutup menu" : "Buka menu"}
-                className="inline-flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_4px_12px_rgba(17,18,22,0.08)] lg:hidden"
+                className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[background-color,box-shadow] duration-200 hover:shadow-[0_4px_12px_rgba(17,18,22,0.08)] sm:h-[42px] sm:w-[42px] lg:hidden"
               >
                 {mobileMenuOpen ? (
                   <svg
@@ -874,7 +995,7 @@ function RootLayout() {
                     type="search"
                     value={searchQuery}
                     onChange={(e) => handleSearchChange(e.target.value)}
-                    placeholder="Cari matkul atau tugas..."
+                    placeholder="Cari..."
                     aria-label="Cari matkul atau tugas"
                     className="w-full bg-transparent text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
                   />
@@ -967,9 +1088,26 @@ function RootLayout() {
           </aside>
 
           <main className="mx-auto min-w-0 max-w-[1380px] flex-1">
+            {ssoErrorMsg ? (
+              <div
+                role="alert"
+                className="card-studio mb-4 flex flex-wrap items-center justify-between gap-3 border border-[var(--danger)]/35 px-4 py-3 text-[13px] text-[var(--danger)]"
+              >
+                <span>{ssoErrorMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => setSsoErrorMsg(null)}
+                  className="cursor-pointer rounded-full px-3 py-1 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
+                >
+                  Tutup
+                </button>
+              </div>
+            ) : null}
             <Outlet />
           </main>
         </div>
+          </>
+        )}
       </div>
     </MotionConfig>
   );

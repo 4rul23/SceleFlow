@@ -7,6 +7,7 @@ export interface SyncedCourseRecord {
   semester: number;
   semesterLabel: string | null;
   isCurrentSemester: boolean;
+  isPreEntryAudit?: boolean;
   credits: number;
   numericScore: number | null;
 }
@@ -39,5 +40,6 @@ export interface LmsAdapter {
     baseUrl: string;
     token?: string;
     userId?: number;
+    entryYear?: number | null;
   }): Promise<LmsSyncResult>;
 }

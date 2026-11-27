@@ -126,7 +126,9 @@ export function SemesterTrendChart({
             Tren IPS &amp; IPK Kumulatif
           </h2>
           <p className="mt-1 text-[13px] text-[var(--text-muted)]">
-            Klik atau arahkan kursor pada kolom semester untuk memfilter riwayat matkul.
+            {semesters.length === 1
+              ? "Semester 1 berjalan."
+              : "Klik semester untuk filter."}
           </p>
         </div>
 
@@ -151,7 +153,7 @@ export function SemesterTrendChart({
               onClick={() => onSelectSemester("all")}
               className="cursor-pointer rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-[13px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
             >
-              Reset Filter
+              Tampilkan All-Time
             </button>
           ) : null}
         </div>

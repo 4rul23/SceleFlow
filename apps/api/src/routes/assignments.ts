@@ -5,13 +5,15 @@ import {
   updateAssignmentSchema,
 } from "@ddp/shared";
 import { zValidator } from "@hono/zod-validator";
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "../db";
 import { assignments, courses } from "../db/schema";
+import { triggerAutoSyncIfStale } from "../lms/sync-service";
 
 export const assignmentsRoute = new Hono()
   .get("/", async (c) => {
+    triggerAutoSyncIfStale();
     const rawStatus = c.req.query("status");
     const parsedStatus = rawStatus
       ? assignmentStatusSchema.safeParse(rawStatus)
@@ -21,18 +23,27 @@ export const assignmentsRoute = new Hono()
       return c.json({ error: "Filter status tidak valid" }, 400);
     }
 
-    const baseQuery = db.select().from(assignments);
-    const filteredQuery = parsedStatus
-      ? baseQuery.where(eq(assignments.status, parsedStatus.data))
-      : baseQuery;
-
-    const rows = await filteredQuery.orderBy(
-      sql`case when ${assignments.dueAt} is null then 1 else 0 end asc`,
-      asc(assignments.dueAt),
-      desc(assignments.updatedAt)
+    const notExcludedCondition = or(
+      isNull(assignments.courseId),
+      isNull(courses.id),
+      eq(courses.isExcluded, false)
     );
+    const whereClause = parsedStatus
+      ? and(eq(assignments.status, parsedStatus.data), notExcludedCondition)
+      : notExcludedCondition;
 
-    return c.json({ assignments: rows });
+    const rows = await db
+      .select({ assignment: assignments })
+      .from(assignments)
+      .leftJoin(courses, eq(assignments.courseId, courses.id))
+      .where(whereClause)
+      .orderBy(
+        sql`case when ${assignments.dueAt} is null then 1 else 0 end asc`,
+        asc(assignments.dueAt),
+        desc(assignments.updatedAt)
+      );
+
+    return c.json({ assignments: rows.map((row) => row.assignment) });
   })
   .post("/", zValidator("json", createAssignmentSchema), async (c) => {
     const body = c.req.valid("json");

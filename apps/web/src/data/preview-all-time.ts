@@ -1,10 +1,14 @@
 import {
   calculateGpa,
-  GRADE_SCALE,
   type Course,
   type GpaSummary,
   type LetterGrade,
 } from "@ddp/shared";
+import {
+  DEMO_SEMESTER1_COURSES,
+  DEMO_SEMESTER1_SHORT_LABEL,
+  DEMO_SEMESTER1_TERM,
+} from "@/data/demo-semester1";
 import type {
   MetricStripItem,
   ProgressRailSegment,
@@ -43,6 +47,7 @@ export interface AllTimeCourseRow {
   numericScore: number | null;
   letterGrade: LetterGrade | null;
   gradePoint: number | null;
+  gradeNote?: string;
 }
 
 export interface AllTimeSnapshot {
@@ -56,359 +61,38 @@ export interface AllTimeSnapshot {
   courses: ReadonlyArray<AllTimeCourseRow>;
 }
 
+export interface ScopedAllTimeView {
+  isAllTime: boolean;
+  activeSemesterKey: string;
+  selectedSemester: SemesterTrendPoint | null;
+  scopeTitle: string;
+  scopeMeta: string;
+  metrics: ReadonlyArray<MetricStripItem>;
+  progressRail: ReadonlyArray<ProgressRailSegment>;
+  gradeDistribution: ReadonlyArray<GradeDistributionBucket>;
+  gradeDistributionSubtitle: string;
+  readinessTitle: string;
+  readinessNote: string;
+  courses: ReadonlyArray<AllTimeCourseRow>;
+}
+
 export const GRADUATION_TARGET_CREDITS = 144;
 export const TARGET_SEMESTERS = 8;
 
-const PREVIEW_RAW_COURSES: ReadonlyArray<
-  Omit<AllTimeCourseRow, "gradePoint">
-> = [
-  // Semester 1 - Gasal 2023/2024 (20 SKS, IPS 3.62, IPK 3.62)
-  {
-    id: "sem1-ddp1",
-    code: "CSGE601020",
-    name: "Dasar-Dasar Pemrograman 1",
+const PREVIEW_COURSES: ReadonlyArray<AllTimeCourseRow> =
+  DEMO_SEMESTER1_COURSES.map((course) => ({
+    id: course.id,
+    code: course.code,
+    name: course.name,
     semesterKey: "sem-1",
-    semesterNumber: 1,
-    semesterLabel: "Gasal 2023/2024",
-    credits: 4,
-    numericScore: 92,
-    letterGrade: "A",
-  },
-  {
-    id: "sem1-matdis1",
-    code: "CSGE601010",
-    name: "Matematika Diskrit 1",
-    semesterKey: "sem-1",
-    semesterNumber: 1,
-    semesterLabel: "Gasal 2023/2024",
-    credits: 3,
-    numericScore: 87,
-    letterGrade: "A",
-  },
-  {
-    id: "sem1-psd",
-    code: "CSCM601150",
-    name: "Pengantar Sistem Digital",
-    semesterKey: "sem-1",
-    semesterNumber: 1,
-    semesterLabel: "Gasal 2023/2024",
-    credits: 4,
-    numericScore: 83,
-    letterGrade: "A-",
-  },
-  {
-    id: "sem1-kalkulus1",
-    code: "CSGE601011",
-    name: "Kalkulus 1",
-    semesterKey: "sem-1",
-    semesterNumber: 1,
-    semesterLabel: "Gasal 2023/2024",
-    credits: 3,
-    numericScore: 74,
-    letterGrade: "B",
-  },
-  {
-    id: "sem1-mpkt",
-    code: "UIGE600001",
-    name: "Pengembangan Karakter & Etika",
-    semesterKey: "sem-1",
-    semesterNumber: 1,
-    semesterLabel: "Gasal 2023/2024",
-    credits: 4,
-    numericScore: 78,
-    letterGrade: "B+",
-  },
-  {
-    id: "sem1-english",
-    code: "UIGE600002",
-    name: "Bahasa Inggris Akademik",
-    semesterKey: "sem-1",
-    semesterNumber: 1,
-    semesterLabel: "Gasal 2023/2024",
-    credits: 2,
-    numericScore: 82,
-    letterGrade: "A-",
-  },
-
-  // Semester 2 - Genap 2023/2024 (21 SKS, IPS 3.74, IPK 3.68)
-  {
-    id: "sem2-ddp2",
-    code: "CSGE601021",
-    name: "Dasar-Dasar Pemrograman 2",
-    semesterKey: "sem-2",
-    semesterNumber: 2,
-    semesterLabel: "Genap 2023/2024",
-    credits: 4,
-    numericScore: 93,
-    letterGrade: "A",
-  },
-  {
-    id: "sem2-pok",
-    code: "CSCM601252",
-    name: "Pengantar Organisasi Komputer",
-    semesterKey: "sem-2",
-    semesterNumber: 2,
-    semesterLabel: "Genap 2023/2024",
-    credits: 4,
-    numericScore: 89,
-    letterGrade: "A",
-  },
-  {
-    id: "sem2-matdis2",
-    code: "CSGE601012",
-    name: "Matematika Diskrit 2",
-    semesterKey: "sem-2",
-    semesterNumber: 2,
-    semesterLabel: "Genap 2023/2024",
-    credits: 3,
-    numericScore: 83,
-    letterGrade: "A-",
-  },
-  {
-    id: "sem2-alin",
-    code: "CSGE602012",
-    name: "Aljabar Linier",
-    semesterKey: "sem-2",
-    semesterNumber: 2,
-    semesterLabel: "Genap 2023/2024",
-    credits: 3,
-    numericScore: 82,
-    letterGrade: "A-",
-  },
-  {
-    id: "sem2-kalkulus2",
-    code: "CSGE601013",
-    name: "Kalkulus 2",
-    semesterKey: "sem-2",
-    semesterNumber: 2,
-    semesterLabel: "Genap 2023/2024",
-    credits: 4,
-    numericScore: 78,
-    letterGrade: "B+",
-  },
-  {
-    id: "sem2-agama",
-    code: "UIGE600004",
-    name: "Agama & Filsafat Ilmu",
-    semesterKey: "sem-2",
-    semesterNumber: 2,
-    semesterLabel: "Genap 2023/2024",
-    credits: 3,
-    numericScore: 81,
-    letterGrade: "A-",
-  },
-
-  // Semester 3 - Gasal 2024/2025 (22 SKS, IPS 3.78, IPK 3.71)
-  {
-    id: "sem3-sda",
-    code: "CSGE602040",
-    name: "Struktur Data & Algoritma",
-    semesterKey: "sem-3",
-    semesterNumber: 3,
-    semesterLabel: "Gasal 2024/2025",
-    credits: 4,
-    numericScore: 91,
-    letterGrade: "A",
-  },
-  {
-    id: "sem3-pbp",
-    code: "CSGE602022",
-    name: "Pemrograman Berbasis Platform",
-    semesterKey: "sem-3",
-    semesterNumber: 3,
-    semesterLabel: "Gasal 2024/2025",
-    credits: 4,
-    numericScore: 84,
-    letterGrade: "A-",
-  },
-  {
-    id: "sem3-basdat",
-    code: "CSGE602070",
-    name: "Basis Data",
-    semesterKey: "sem-3",
-    semesterNumber: 3,
-    semesterLabel: "Gasal 2024/2025",
-    credits: 4,
-    numericScore: 88,
-    letterGrade: "A",
-  },
-  {
-    id: "sem3-aps",
-    code: "CSCM602241",
-    name: "Arsitektur & Pemrograman Sistem",
-    semesterKey: "sem-3",
-    semesterNumber: 3,
-    semesterLabel: "Gasal 2024/2025",
-    credits: 4,
-    numericScore: 78,
-    letterGrade: "B+",
-  },
-  {
-    id: "sem3-statprob",
-    code: "CSGE602013",
-    name: "Statistika & Probabilitas",
-    semesterKey: "sem-3",
-    semesterNumber: 3,
-    semesterLabel: "Gasal 2024/2025",
-    credits: 3,
-    numericScore: 87,
-    letterGrade: "A",
-  },
-  {
-    id: "sem3-metlit",
-    code: "CSCM602015",
-    name: "Metodologi Penelitian & Penulisan Ilmiah",
-    semesterKey: "sem-3",
-    semesterNumber: 3,
-    semesterLabel: "Gasal 2024/2025",
-    credits: 3,
-    numericScore: 82,
-    letterGrade: "A-",
-  },
-
-  // Semester 4 - Genap 2024/2025 (21 SKS, IPS 3.80, IPK 3.74)
-  {
-    id: "sem4-os",
-    code: "CSGE602055",
-    name: "Sistem Operasi",
-    semesterKey: "sem-4",
-    semesterNumber: 4,
-    semesterLabel: "Genap 2024/2025",
-    credits: 4,
-    numericScore: 89,
-    letterGrade: "A",
-  },
-  {
-    id: "sem4-tba",
-    code: "CSGE602030",
-    name: "Teori Bahasa & Automata",
-    semesterKey: "sem-4",
-    semesterNumber: 4,
-    semesterLabel: "Genap 2024/2025",
-    credits: 4,
-    numericScore: 83,
-    letterGrade: "A-",
-  },
-  {
-    id: "sem4-jarkom",
-    code: "CSGE602080",
-    name: "Jaringan Komputer",
-    semesterKey: "sem-4",
-    semesterNumber: 4,
-    semesterLabel: "Genap 2024/2025",
-    credits: 4,
-    numericScore: 91,
-    letterGrade: "A",
-  },
-  {
-    id: "sem4-rpl",
-    code: "CSCM602223",
-    name: "Rekayasa Perangkat Lunak",
-    semesterKey: "sem-4",
-    semesterNumber: 4,
-    semesterLabel: "Genap 2024/2025",
-    credits: 3,
-    numericScore: 88,
-    letterGrade: "A",
-  },
-  {
-    id: "sem4-daa",
-    code: "CSGE602090",
-    name: "Desain & Analisis Algoritma",
-    semesterKey: "sem-4",
-    semesterNumber: 4,
-    semesterLabel: "Genap 2024/2025",
-    credits: 3,
-    numericScore: 78,
-    letterGrade: "B+",
-  },
-  {
-    id: "sem4-imk",
-    code: "CSCM602112",
-    name: "Interaksi Manusia & Komputer",
-    semesterKey: "sem-4",
-    semesterNumber: 4,
-    semesterLabel: "Genap 2024/2025",
-    credits: 3,
-    numericScore: 82,
-    letterGrade: "A-",
-  },
-
-  // Semester 5 - Gasal 2025/2026 (20 SKS, IPS 3.85, IPK 3.76)
-  {
-    id: "sem5-rpp",
-    code: "CSCM603228",
-    name: "Rekayasa Perangkat Lunak Proyek",
-    semesterKey: "sem-5",
-    semesterNumber: 5,
-    semesterLabel: "Gasal 2025/2026",
-    credits: 4,
-    numericScore: 92,
-    letterGrade: "A",
-  },
-  {
-    id: "sem5-kasdd",
-    code: "CSGE603130",
-    name: "Kecerdasan Artifisial & Sains Data",
-    semesterKey: "sem-5",
-    semesterNumber: 5,
-    semesterLabel: "Gasal 2025/2026",
-    credits: 4,
-    numericScore: 84,
-    letterGrade: "A-",
-  },
-  {
-    id: "sem5-kki",
-    code: "CSCM603110",
-    name: "Keamanan Komputer & Informasi",
-    semesterKey: "sem-5",
-    semesterNumber: 5,
-    semesterLabel: "Gasal 2025/2026",
-    credits: 3,
-    numericScore: 89,
-    letterGrade: "A",
-  },
-  {
-    id: "sem5-adpro",
-    code: "CSGE603115",
-    name: "Pemrograman Lanjut",
-    semesterKey: "sem-5",
-    semesterNumber: 5,
-    semesterLabel: "Gasal 2025/2026",
-    credits: 3,
-    numericScore: 90,
-    letterGrade: "A",
-  },
-  {
-    id: "sem5-ml",
-    code: "CSCE604140",
-    name: "Pembelajaran Mesin",
-    semesterKey: "sem-5",
-    semesterNumber: 5,
-    semesterLabel: "Gasal 2025/2026",
-    credits: 3,
-    numericScore: 83,
-    letterGrade: "A-",
-  },
-  {
-    id: "sem5-sister",
-    code: "CSCE604225",
-    name: "Sistem Terdistribusi",
-    semesterKey: "sem-5",
-    semesterNumber: 5,
-    semesterLabel: "Gasal 2025/2026",
-    credits: 3,
-    numericScore: 81,
-    letterGrade: "A-",
-  },
-];
-
-const PREVIEW_COURSES: ReadonlyArray<AllTimeCourseRow> = PREVIEW_RAW_COURSES.map(
-  (course) => ({
-    ...course,
-    gradePoint: course.letterGrade ? GRADE_SCALE[course.letterGrade] : null,
-  })
-);
+    semesterNumber: course.semester,
+    semesterLabel: course.semesterLabel ?? DEMO_SEMESTER1_TERM,
+    credits: course.credits,
+    numericScore: course.numericScore,
+    letterGrade: course.letterGrade,
+    gradePoint: course.gradePoint,
+    gradeNote: course.assessmentSummary,
+  }));
 
 function buildGradeDistribution(
   rows: ReadonlyArray<AllTimeCourseRow>
@@ -491,7 +175,7 @@ function buildPreviewSnapshot(): AllTimeSnapshot {
     semesters.push({
       key,
       semesterNumber: first.semesterNumber,
-      shortLabel: `Sem ${first.semesterNumber}`,
+      shortLabel: DEMO_SEMESTER1_SHORT_LABEL,
       fullLabel: first.semesterLabel,
       ips: semSummary.gpa,
       ipk: cumSummary.gpa,
@@ -502,76 +186,84 @@ function buildPreviewSnapshot(): AllTimeSnapshot {
   }
 
   const finalSummary = calculateGpa(PREVIEW_COURSES);
-  const firstPct = Number(((28 / GRADUATION_TARGET_CREDITS) * 100).toFixed(1));
-  const secondPct = Number(((60 / GRADUATION_TARGET_CREDITS) * 100).toFixed(1));
-  const thirdPct = Number(((16 / GRADUATION_TARGET_CREDITS) * 100).toFixed(1));
+  const pendingCredits = Math.max(
+    0,
+    finalSummary.totalCredits - finalSummary.gradedCredits
+  );
+  const utsReleasedCount = DEMO_SEMESTER1_COURSES.filter(
+    (course) => course.utsScore !== null
+  ).length;
+  const utsPendingCount = Math.max(
+    0,
+    DEMO_SEMESTER1_COURSES.length - utsReleasedCount
+  );
+  const gradedPct = Number(
+    ((finalSummary.gradedCredits / GRADUATION_TARGET_CREDITS) * 100).toFixed(1)
+  );
+  const pendingPct = Number(
+    ((pendingCredits / GRADUATION_TARGET_CREDITS) * 100).toFixed(1)
+  );
 
   return {
     subtitle:
-      "Akumulasi progres IPK kumulatif, beban SKS lulus, dan riwayat nilai seluruh semester.",
+      "Ringkasan progres IPK sementara, SKS berjalan Semester 1 pasca-UTS, dan status nilai mata kuliah.",
     metrics: [
       {
         id: "alltime-ipk",
-        label: "IPK Kumulatif",
+        label: "IPK Sementara",
         value: finalSummary.gpa.toFixed(2),
-        delta: "+0.02 vs sem 4",
-        deltaTone: "success",
-        deltaDirection: "up",
+        delta: "Estimasi pasca-UTS Sem 1",
+        deltaTone: "marine",
+        deltaDirection: "neutral",
         href: "/gpa",
       },
       {
         id: "alltime-sks",
-        label: "Total SKS Lulus",
+        label: "SKS Berjalan",
         value: `${finalSummary.totalCredits} / ${GRADUATION_TARGET_CREDITS} SKS`,
-        delta: `${Math.round((finalSummary.totalCredits / GRADUATION_TARGET_CREDITS) * 100)}% menuju lulus`,
+        delta: `${finalSummary.gradedCredits} bernilai UTS · ${pendingCredits} belum`,
         deltaTone: "marine",
         deltaDirection: "up",
         href: "/gpa",
       },
       {
         id: "alltime-mk",
-        label: "Total Mata Kuliah",
+        label: "Mata Kuliah",
         value: `${PREVIEW_COURSES.length} MK`,
-        delta: "30 mata kuliah tuntas",
-        deltaTone: "success",
-        deltaDirection: "up",
+        delta: `${utsReleasedCount} ada nilai UTS · ${utsPendingCount} belum`,
+        deltaTone: "marine",
+        deltaDirection: "neutral",
         href: "/gpa",
       },
       {
         id: "alltime-sem",
-        label: "Semester Ditempuh",
+        label: "Semester Berjalan",
         value: `${semesters.length} / ${TARGET_SEMESTERS} Sem`,
-        delta: "Sisa 40 SKS target",
+        delta: "Semester pertama Fasilkom",
         deltaTone: "marine",
         deltaDirection: "up",
-        href: "/lms",
+        href: "/login",
       },
     ],
     progressRail: [
       {
-        id: "wajib-fak",
-        label: "Wajib Fakultas (28 SKS)",
-        percent: firstPct,
-        color: "var(--brand-tertiary)",
-      },
-      {
-        id: "wajib-prodi",
-        label: "Wajib Prodi (60 SKS)",
-        percent: secondPct,
+        id: "bernilai-uts",
+        label: `Bernilai UTS (${finalSummary.gradedCredits} SKS)`,
+        percent: gradedPct,
         color: "var(--brand-primary)",
       },
       {
-        id: "pilihan",
-        label: "Pilihan (16 SKS)",
-        percent: thirdPct,
-        color: "var(--brand-secondary)",
+        id: "belum-dinilai",
+        label: `Belum Dinilai (${pendingCredits} SKS)`,
+        percent: pendingPct,
+        color: "var(--brand-soft)",
       },
     ],
     semesters,
     gradeDistribution: buildGradeDistribution(PREVIEW_COURSES),
-    readinessTitle: "Kesiapan Target Kelulusan",
+    readinessTitle: "Progres Semester 1 (Pasca-UTS)",
     readinessNote:
-      "Tersisa 40 SKS dari target 144 SKS (sekitar 2 semester reguler) dengan posisi IPK 3.76 di jalur predikat Cum Laude.",
+      "MPKT serta beberapa tugas dan kuis pasca-UTS masih menunggu penilaian dosen.",
     courses: PREVIEW_COURSES,
   };
 }
@@ -612,7 +304,7 @@ export function buildAllTimeLocalSnapshot(
           delta: "Sinkronkan SCELE atau tambah MK",
           deltaTone: "muted",
           deltaDirection: "neutral",
-          href: "/lms",
+          href: "/login",
         },
         {
           id: "alltime-sem",
@@ -621,7 +313,7 @@ export function buildAllTimeLocalSnapshot(
           delta: "Data lokal masih kosong",
           deltaTone: "muted",
           deltaDirection: "neutral",
-          href: "/lms",
+          href: "/login",
         },
       ],
       progressRail: [
@@ -636,7 +328,7 @@ export function buildAllTimeLocalSnapshot(
       gradeDistribution: buildGradeDistribution([]),
       readinessTitle: "Belum Ada Riwayat Akademik Lokal",
       readinessNote:
-        "Hubungkan akun SCELE di halaman Integrasi LMS atau tambahkan mata kuliah di Nilai & IPK untuk melihat grafik tren multi-semester.",
+        "Hubungkan akun SCELE atau tambah mata kuliah untuk melihat tren semester.",
       courses: [],
     };
   }
@@ -809,7 +501,7 @@ export function buildAllTimeLocalSnapshot(
         delta: `Sisa ${remainingCredits} SKS target`,
         deltaTone: "marine",
         deltaDirection: "up",
-        href: "/lms",
+        href: "/login",
       },
     ],
     progressRail,
@@ -818,8 +510,231 @@ export function buildAllTimeLocalSnapshot(
     readinessTitle: "Ringkasan Progres Kelulusan Lokal",
     readinessNote:
       remainingCredits > 0
-        ? `Tercatat ${allTimeSummary.totalCredits} SKS dari target ${GRADUATION_TARGET_CREDITS} SKS. Sisa ${remainingCredits} SKS dapat disimulasikan di kalkulator IPK.`
-        : `Target ${GRADUATION_TARGET_CREDITS} SKS sudah terpenuhi pada data lokal dengan IPK ${allTimeSummary.gpa.toFixed(2)}.`,
+        ? "Sisa kredit kelulusan dapat disimulasikan langsung di kalkulator IPK."
+        : "Target kredit kelulusan sudah terpenuhi.",
     courses: normalizedRows,
+  };
+}
+
+export function buildScopedAllTimeView(
+  snapshot: AllTimeSnapshot,
+  selectedSemesterKey: string
+): ScopedAllTimeView {
+  const selectedSemester =
+    selectedSemesterKey !== "all"
+      ? (snapshot.semesters.find((sem) => sem.key === selectedSemesterKey) ??
+          null)
+      : null;
+
+  if (!selectedSemester) {
+    return {
+      isAllTime: true,
+      activeSemesterKey: "all",
+      selectedSemester: null,
+      scopeTitle: "All-Time",
+      scopeMeta:
+        snapshot.semesters.length > 0
+          ? `${snapshot.semesters.length} semester · ${snapshot.courses.length} MK`
+          : "Belum ada semester",
+      metrics: snapshot.metrics,
+      progressRail: snapshot.progressRail,
+      gradeDistribution: snapshot.gradeDistribution,
+      gradeDistributionSubtitle:
+        "Sebaran indeks nilai akhir lintas seluruh semester.",
+      readinessTitle: snapshot.readinessTitle,
+      readinessNote: snapshot.readinessNote,
+      courses: snapshot.courses,
+    };
+  }
+
+  const semCourses = snapshot.courses.filter(
+    (course) => course.semesterKey === selectedSemester.key
+  );
+  const semIndex = snapshot.semesters.findIndex(
+    (sem) => sem.key === selectedSemester.key
+  );
+  const prevSem = semIndex > 0 ? snapshot.semesters[semIndex - 1] : null;
+
+  const ipsDelta =
+    prevSem && selectedSemester.gradedCredits > 0 && prevSem.gradedCredits > 0
+      ? Number((selectedSemester.ips - prevSem.ips).toFixed(2))
+      : null;
+  const ipkDelta =
+    prevSem && selectedSemester.gradedCredits > 0 && prevSem.gradedCredits > 0
+      ? Number((selectedSemester.ipk - prevSem.ipk).toFixed(2))
+      : null;
+
+  const scoredCourses = semCourses.filter(
+    (course): course is AllTimeCourseRow & { numericScore: number } =>
+      course.numericScore !== null
+  );
+  const avgScore =
+    scoredCourses.length > 0
+      ? scoredCourses.reduce((sum, item) => sum + item.numericScore, 0) /
+        scoredCourses.length
+      : null;
+
+  let gradedCount = 0;
+  let countA = 0;
+  let countAMinus = 0;
+  let countBGroup = 0;
+  let countOtherOrOngoing = 0;
+
+  for (const course of semCourses) {
+    if (course.letterGrade !== null) {
+      gradedCount += 1;
+    }
+    if (course.letterGrade === "A") {
+      countA += 1;
+    } else if (course.letterGrade === "A-") {
+      countAMinus += 1;
+    } else if (course.letterGrade === "B+" || course.letterGrade === "B") {
+      countBGroup += 1;
+    } else {
+      countOtherOrOngoing += 1;
+    }
+  }
+
+  const topGradeCount = countA + countAMinus;
+  const ongoingCredits = Math.max(
+    0,
+    selectedSemester.credits - selectedSemester.gradedCredits
+  );
+
+  const metrics: ReadonlyArray<MetricStripItem> = [
+    {
+      id: "alltime-ipk",
+      label: `IPS ${selectedSemester.shortLabel}`,
+      value:
+        selectedSemester.gradedCredits > 0
+          ? selectedSemester.ips.toFixed(2)
+          : "0.00",
+      delta:
+        ipsDelta !== null && prevSem
+          ? `${ipsDelta >= 0 ? "+" : ""}${ipsDelta.toFixed(2)} vs ${prevSem.shortLabel}`
+          : selectedSemester.gradedCredits > 0
+            ? `${selectedSemester.gradedCredits} SKS bernilai`
+            : "Nilai akhir berjalan",
+      deltaTone:
+        ipsDelta !== null
+          ? ipsDelta >= 0
+            ? "success"
+            : "danger"
+          : selectedSemester.gradedCredits > 0
+            ? "success"
+            : "muted",
+      deltaDirection:
+        ipsDelta !== null
+          ? ipsDelta >= 0
+            ? "up"
+            : "down"
+          : selectedSemester.gradedCredits > 0
+            ? "up"
+            : "neutral",
+      href: "/gpa",
+    },
+    {
+      id: "alltime-sks",
+      label: `SKS ${selectedSemester.shortLabel}`,
+      value: `${selectedSemester.credits} SKS`,
+      delta:
+        selectedSemester.gradedCredits === selectedSemester.credits
+          ? `${selectedSemester.gradedCredits} SKS bernilai`
+          : `${selectedSemester.gradedCredits} bernilai · ${ongoingCredits} berjalan`,
+      deltaTone: selectedSemester.credits > 0 ? "marine" : "muted",
+      deltaDirection: selectedSemester.credits > 0 ? "up" : "neutral",
+      href: "/gpa",
+    },
+    {
+      id: "alltime-mk",
+      label: "Mata Kuliah",
+      value: `${semCourses.length} MK`,
+      delta:
+        gradedCount > 0
+          ? `${topGradeCount} MK meraih A/A-`
+          : "Semua masih berjalan",
+      deltaTone: topGradeCount > 0 ? "success" : "muted",
+      deltaDirection: topGradeCount > 0 ? "up" : "neutral",
+      href: "/gpa",
+    },
+    {
+      id: "alltime-sem",
+      label: `IPK s.d. ${selectedSemester.shortLabel}`,
+      value:
+        selectedSemester.ipk > 0 ? selectedSemester.ipk.toFixed(2) : "0.00",
+      delta:
+        avgScore !== null
+          ? `Rata-rata nilai ${avgScore.toFixed(1)}`
+          : ipkDelta !== null && prevSem
+            ? `${ipkDelta >= 0 ? "+" : ""}${ipkDelta.toFixed(2)} vs ${prevSem.shortLabel}`
+            : "Kumulatif hingga sem ini",
+      deltaTone: "marine",
+      deltaDirection: ipkDelta !== null && ipkDelta < 0 ? "down" : "up",
+      href: "/gpa",
+    },
+  ];
+
+  const totalCourses = semCourses.length;
+  const toPercent = (count: number) =>
+    totalCourses > 0 ? Number(((count / totalCourses) * 100).toFixed(1)) : 0;
+
+  const candidateSegments: ProgressRailSegment[] = [
+    {
+      id: "sem-grade-a",
+      label: `Indeks A (${countA} MK)`,
+      percent: toPercent(countA),
+      color: "var(--brand-tertiary)",
+    },
+    {
+      id: "sem-grade-aminus",
+      label: `Indeks A- (${countAMinus} MK)`,
+      percent: toPercent(countAMinus),
+      color: "var(--brand-primary)",
+    },
+    {
+      id: "sem-grade-b",
+      label: `Indeks B+/B (${countBGroup} MK)`,
+      percent: toPercent(countBGroup),
+      color: "var(--brand-secondary)",
+    },
+    {
+      id: "sem-grade-other",
+      label: `Lainnya / Berjalan (${countOtherOrOngoing} MK)`,
+      percent: toPercent(countOtherOrOngoing),
+      color: "var(--brand-soft)",
+    },
+  ];
+
+  const filteredRail = candidateSegments.filter((seg) => seg.percent > 0);
+  const progressRail: ReadonlyArray<ProgressRailSegment> =
+    filteredRail.length > 0
+      ? filteredRail
+      : [
+          {
+            id: "sem-empty-rail",
+            label: "Belum ada mata kuliah pada semester ini",
+            percent: 0,
+            color: "var(--brand-primary)",
+          },
+        ];
+
+  const readinessNote =
+    gradedCount > 0
+      ? "Ringkasan performa semester berdasarkan mata kuliah yang sudah dinilai."
+      : "Tambahkan prediksi nilai di Nilai & IPK untuk simulasi IPS semester ini.";
+
+  return {
+    isAllTime: false,
+    activeSemesterKey: selectedSemester.key,
+    selectedSemester,
+    scopeTitle: `${selectedSemester.shortLabel} · ${selectedSemester.fullLabel}`,
+    scopeMeta: `${selectedSemester.fullLabel} · ${selectedSemester.credits} SKS · ${semCourses.length} MK`,
+    metrics,
+    progressRail,
+    gradeDistribution: buildGradeDistribution(semCourses),
+    gradeDistributionSubtitle: `Sebaran indeks nilai pada ${selectedSemester.shortLabel} (${selectedSemester.fullLabel}).`,
+    readinessTitle: `Ringkasan ${selectedSemester.shortLabel} · ${selectedSemester.fullLabel}`,
+    readinessNote,
+    courses: semCourses,
   };
 }

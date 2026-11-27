@@ -164,9 +164,9 @@ export function HatchedBarChartCard({
             onChange={(e) => setMetricFilter(e.target.value as ChartMetricFilter)}
             className="h-9 cursor-pointer rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
           >
-            <option value="all">Tugas & Skor</option>
-            <option value="score">Rata-rata Skor</option>
-            <option value="tasks">Ketuntasan Tugas</option>
+            <option value="all">Tugas &amp; Skor</option>
+            <option value="score">Skor</option>
+            <option value="tasks">Tugas</option>
           </select>
         </div>
       </div>
