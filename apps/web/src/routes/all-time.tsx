@@ -60,20 +60,6 @@ export const Route = createFileRoute("/all-time")({
   component: AllTimePage,
 });
 
-function ArrowLeftIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path
-        d="M11.5 8H4.5M4.5 8L7.75 4.75M4.5 8L7.75 11.25"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 function SparkArrowIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -105,8 +91,9 @@ function AllTimePage() {
   });
 
   const authUser = authQuery.data?.authenticated ? authQuery.data.user : null;
-  const mode: AllTimeDataMode =
-    modeOverride ?? (authUser ? "local" : "preview");
+  const mode: AllTimeDataMode = authUser
+    ? "local"
+    : (modeOverride ?? (authQuery.isLoading ? "local" : "preview"));
 
   const coursesQuery = useQuery({
     queryKey: ["courses", "all", { includeExcluded: true }],
@@ -243,71 +230,60 @@ function AllTimePage() {
               Selama di Fasilkom
             </span>
           </h1>
-          {mode === "preview" ? (
+          {!authUser && mode === "preview" ? (
             <p className="mt-1.5 text-[13.5px] text-[var(--text-muted)]">
-              Mode Demo
-              {!authUser ? (
-                <>
-                  {" · "}
-                  <Link
-                    to="/login"
-                    className="font-medium text-[var(--brand-primary)] underline-offset-4 hover:underline"
-                  >
-                    Masuk
-                  </Link>
-                </>
-              ) : null}
+              Mode Demo ·{" "}
+              <Link
+                to="/login"
+                className="font-medium text-[var(--brand-primary)] underline-offset-4 hover:underline"
+              >
+                Masuk
+              </Link>
             </p>
           ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 lg:shrink-0 lg:flex-nowrap">
-          <Link
-            to="/"
-            className="inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--text)] shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
-          >
-            <ArrowLeftIcon />
-            <span>Ringkasan</span>
-          </Link>
-
-          <div
-            role="group"
-            aria-label="Sumber data statistik Fasilkom"
-            className="relative inline-flex h-10 items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
-          >
-            {(["preview", "local"] as const).map((optionMode) => {
-              const isActive = mode === optionMode;
-              const label = optionMode === "preview" ? "Demo" : "Akun Saya";
-              return (
-                <button
-                  key={optionMode}
-                  type="button"
-                  aria-pressed={isActive}
-                  onClick={() => setModeOverride(optionMode)}
-                  className={cn(
-                    "relative z-10 h-8 cursor-pointer rounded-full px-3.5 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none",
-                    isActive
-                      ? "font-semibold text-[var(--text)]"
-                      : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
-                  )}
-                >
-                  {isActive ? (
-                    <motion.span
-                      layoutId="all-time-mode-pill"
-                      transition={
-                        shouldReduceMotion
-                          ? { duration: 0 }
-                          : { type: "spring", stiffness: 440, damping: 34 }
-                      }
-                      aria-hidden="true"
-                      className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
-                    />
-                  ) : null}
-                  {label}
-                </button>
-              );
-            })}
-          </div>
+          {!authUser && !authQuery.isLoading ? (
+            <div
+              role="group"
+              aria-label="Sumber data statistik Fasilkom"
+              className="relative inline-flex h-10 items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+            >
+              {(["preview", "local"] as const).map((optionMode) => {
+                const isActive = mode === optionMode;
+                const label = optionMode === "preview" ? "Demo" : "Akun Saya";
+                return (
+                  <button
+                    key={optionMode}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => setModeOverride(optionMode)}
+                    className={cn(
+                      "relative z-10 h-8 cursor-pointer rounded-full px-3.5 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none",
+                      isActive
+                        ? "font-semibold text-[var(--text)]"
+                        : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                    )}
+                  >
+                    {isActive ? (
+                      <motion.span
+                        layoutId="all-time-mode-pill"
+                        transition={
+                          shouldReduceMotion
+                            ? { duration: 0 }
+                            : { type: "spring", stiffness: 440, damping: 34 }
+                        }
+                        aria-hidden="true"
+                        className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
+                      />
+                    ) : null}
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
 
           <Link
             to="/gpa"
@@ -383,8 +359,10 @@ function AllTimePage() {
               Belum bisa memuat riwayat akademik
             </h2>
             <p className="mt-0.5 text-[13px] text-[var(--text-muted)]">
-              {localError.message}. Kamu bisa mencoba memuat ulang atau melihat
-              tampilan demo sementara.
+              {localError.message}
+              {!authUser
+                ? ". Kamu bisa mencoba memuat ulang atau melihat tampilan demo sementara."
+                : ". Silakan coba muat ulang halaman."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -395,13 +373,15 @@ function AllTimePage() {
             >
               Coba Lagi
             </button>
-            <button
-              type="button"
-              onClick={() => setModeOverride("preview")}
-              className="h-9 cursor-pointer rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-[opacity] duration-150 hover:opacity-90 motion-reduce:transition-none"
-            >
-              Kembali ke Demo
-            </button>
+            {!authUser ? (
+              <button
+                type="button"
+                onClick={() => setModeOverride("preview")}
+                className="h-9 cursor-pointer rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-[opacity] duration-150 hover:opacity-90 motion-reduce:transition-none"
+              >
+                Kembali ke Demo
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -638,13 +618,15 @@ function AllTimePage() {
                   >
                     Tambah Manual
                   </Link>
-                  <button
-                    type="button"
-                    onClick={() => setModeOverride("preview")}
-                    className="inline-flex h-10 cursor-pointer items-center justify-center rounded-full px-3.5 text-[13.5px] font-medium text-[var(--text-muted)] transition-[color,background-color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
-                  >
-                    Lihat Demo
-                  </button>
+                  {!authUser ? (
+                    <button
+                      type="button"
+                      onClick={() => setModeOverride("preview")}
+                      className="inline-flex h-10 cursor-pointer items-center justify-center rounded-full px-3.5 text-[13.5px] font-medium text-[var(--text-muted)] transition-[color,background-color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
+                    >
+                      Lihat Demo
+                    </button>
+                  ) : null}
                 </div>
               </div>
             ) : (
@@ -739,10 +721,10 @@ function AllTimePage() {
                                     isExcluded: true,
                                   })
                                 }
-                                aria-label={`Abaikan ${course.name} dari perhitungan IPK`}
+                                aria-label={`Pindahkan ${course.name} ke Kelas Materi`}
                                 className="inline-flex min-h-[34px] cursor-pointer items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 text-[12.5px] font-medium text-[var(--text-muted)] transition-[background-color,color,border-color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
                               >
-                                Abaikan
+                                Materi
                               </button>
                             </td>
                           ) : null}
@@ -764,7 +746,7 @@ function AllTimePage() {
                   className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-1 py-1 text-left transition-[color] duration-150 hover:text-[var(--brand-primary)] motion-reduce:transition-none"
                 >
                   <span className="tabular-nums text-[14px] font-semibold text-[var(--text)]">
-                    Kelas Materi / Diabaikan ({excludedCourses.length})
+                    Kelas Materi ({excludedCourses.length})
                   </span>
                   <span className="text-[12.5px] font-medium text-[var(--text-muted)]">
                     {excludedOpen ? "Sembunyikan" : "Tampilkan"}

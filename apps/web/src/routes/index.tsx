@@ -20,30 +20,6 @@ export const Route = createFileRoute("/")({
   component: OverviewPage,
 });
 
-function AllTimeTimelineIcon() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M3.5 15.5h13" />
-      <path d="M5.5 12V9.5" />
-      <path d="M10 12V6.5" />
-      <path d="M14.5 12V4.5" />
-      <circle cx="5.5" cy="9.5" r="1.1" fill="currentColor" stroke="none" />
-      <circle cx="10" cy="6.5" r="1.1" fill="currentColor" stroke="none" />
-      <circle cx="14.5" cy="4.5" r="1.1" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
 function SparkArrowIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -69,8 +45,9 @@ function OverviewPage() {
   });
 
   const authUser = authQuery.data?.authenticated ? authQuery.data.user : null;
-  const mode: DashboardDataMode =
-    modeOverride ?? (authUser ? "local" : "preview");
+  const mode: DashboardDataMode = authUser
+    ? "local"
+    : (modeOverride ?? (authQuery.isLoading ? "local" : "preview"));
 
   const coursesQuery = useQuery({
     queryKey: ["courses", "current"],
@@ -185,64 +162,56 @@ function OverviewPage() {
                     Masuk
                   </Link>
                 </>
-              ) : authUser && mode === "preview" ? (
-                "Mode Demo"
               ) : isGuestAccountView ? (
                 "Masuk akun UI untuk sinkronisasi SCELE."
-              ) : (
+              ) : !authUser || !isLocalLoading ? (
                 snapshot.subtitle
-              )}
+              ) : null}
             </p>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 lg:shrink-0 lg:flex-nowrap">
-          <Link
-            to="/all-time"
-            className="inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--text)] shadow-[0_1px_2px_rgba(17,18,20,0.03)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
-          >
-            <AllTimeTimelineIcon />
-            <span>Statistik</span>
-          </Link>
-
-          <div
-            role="group"
-            aria-label="Sumber data ringkasan"
-            className="relative inline-flex h-10 items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(17,18,20,0.03)]"
-          >
-            {(["preview", "local"] as const).map((optionMode) => {
-              const isActive = mode === optionMode;
-              const label = optionMode === "preview" ? "Demo" : "Akun Saya";
-              return (
-                <button
-                  key={optionMode}
-                  type="button"
-                  aria-pressed={isActive}
-                  onClick={() => setModeOverride(optionMode)}
-                  className={cn(
-                    "relative z-10 h-8 cursor-pointer rounded-full px-3.5 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none",
-                    isActive
-                      ? "font-semibold text-[var(--text)]"
-                      : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
-                  )}
-                >
-                  {isActive ? (
-                    <motion.span
-                      layoutId="dashboard-mode-pill"
-                      transition={
-                        shouldReduceMotion
-                          ? { duration: 0 }
-                          : { type: "spring", stiffness: 440, damping: 34 }
-                      }
-                      aria-hidden="true"
-                      className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
-                    />
-                  ) : null}
-                  {label}
-                </button>
-              );
-            })}
-          </div>
+          {!authUser && !authQuery.isLoading ? (
+            <div
+              role="group"
+              aria-label="Sumber data ringkasan"
+              className="relative inline-flex h-10 items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(17,18,20,0.03)]"
+            >
+              {(["preview", "local"] as const).map((optionMode) => {
+                const isActive = mode === optionMode;
+                const label = optionMode === "preview" ? "Demo" : "Akun Saya";
+                return (
+                  <button
+                    key={optionMode}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => setModeOverride(optionMode)}
+                    className={cn(
+                      "relative z-10 h-8 cursor-pointer rounded-full px-3.5 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none",
+                      isActive
+                        ? "font-semibold text-[var(--text)]"
+                        : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                    )}
+                  >
+                    {isActive ? (
+                      <motion.span
+                        layoutId="dashboard-mode-pill"
+                        transition={
+                          shouldReduceMotion
+                            ? { duration: 0 }
+                            : { type: "spring", stiffness: 440, damping: 34 }
+                        }
+                        aria-hidden="true"
+                        className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
+                      />
+                    ) : null}
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
 
           <Link
             to="/gpa"
@@ -325,13 +294,15 @@ function OverviewPage() {
             >
               Coba Lagi
             </button>
-            <button
-              type="button"
-              onClick={() => setModeOverride("preview")}
-              className="h-9 cursor-pointer rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-[opacity] duration-150 hover:opacity-90 motion-reduce:transition-none"
-            >
-              Kembali ke Demo
-            </button>
+            {!authUser ? (
+              <button
+                type="button"
+                onClick={() => setModeOverride("preview")}
+                className="h-9 cursor-pointer rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-[opacity] duration-150 hover:opacity-90 motion-reduce:transition-none"
+              >
+                Kembali ke Demo
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}

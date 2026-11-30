@@ -1,4 +1,4 @@
-import type { AssignmentStatus, LmsProvider } from "@ddp/shared";
+import type { AssignmentStatus, LmsGradeItem, LmsProvider } from "@ddp/shared";
 
 export interface SyncedCourseRecord {
   lmsCourseId: string;
@@ -10,6 +10,7 @@ export interface SyncedCourseRecord {
   isPreEntryAudit?: boolean;
   credits: number;
   numericScore: number | null;
+  lmsGradeItems?: LmsGradeItem[];
 }
 
 export interface SyncedAssignmentRecord {

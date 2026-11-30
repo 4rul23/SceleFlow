@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LETTER_GRADES } from "./gpa";
+import { courseRubricSchema, lmsGradeItemSchema } from "./rubric";
 
 export const letterGradeSchema = z.enum(LETTER_GRADES);
 export const dataSourceSchema = z.enum(["manual", "lms"]);
@@ -36,6 +37,8 @@ export const courseSchema = z.object({
   source: dataSourceSchema,
   lmsCourseId: z.string().nullable(),
   updatedAt: z.number().int(),
+  rubric: courseRubricSchema.nullable().default(null),
+  lmsGradeItems: z.array(lmsGradeItemSchema).default([]),
 });
 
 export type Course = z.infer<typeof courseSchema>;
@@ -50,6 +53,7 @@ const courseBaseFields = {
   credits: z.coerce.number().int().min(1).max(12),
   numericScore: z.union([z.null(), z.coerce.number().min(0).max(100)]),
   letterGrade: letterGradeSchema.nullable(),
+  rubric: courseRubricSchema.nullable(),
 };
 
 export const createCourseSchema = z.object({
@@ -62,6 +66,7 @@ export const createCourseSchema = z.object({
   credits: courseBaseFields.credits,
   numericScore: courseBaseFields.numericScore.optional().default(null),
   letterGrade: courseBaseFields.letterGrade.optional().default(null),
+  rubric: courseBaseFields.rubric.optional(),
 });
 
 export type CreateCourseInput = z.input<typeof createCourseSchema>;
@@ -76,6 +81,7 @@ export const updateCourseSchema = z.object({
   credits: courseBaseFields.credits.optional(),
   numericScore: courseBaseFields.numericScore.optional(),
   letterGrade: courseBaseFields.letterGrade.optional(),
+  rubric: courseBaseFields.rubric.optional(),
 });
 
 export type UpdateCourseInput = z.input<typeof updateCourseSchema>;

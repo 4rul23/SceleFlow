@@ -1,9 +1,15 @@
 import crypto from "node:crypto";
 import {
   calculateGpa,
+  courseRubricSchema,
   createCourseSchema,
+  evaluateCourseRubric,
+  lmsGradeItemSchema,
   resolveCourseGrade,
   updateCourseSchema,
+  type Course,
+  type CourseRubric,
+  type LmsGradeItem,
 } from "@ddp/shared";
 import { zValidator } from "@hono/zod-validator";
 import { asc, desc, eq } from "drizzle-orm";
@@ -11,6 +17,53 @@ import { Hono } from "hono";
 import { db } from "../db";
 import { courses, lmsConnections } from "../db/schema";
 import { triggerAutoSyncIfStale } from "../lms/sync-service";
+
+function toCourseDto(row: typeof courses.$inferSelect): Course {
+  let rubric: CourseRubric | null = null;
+  if (row.rubricJson) {
+    try {
+      const parsed = courseRubricSchema.safeParse(JSON.parse(row.rubricJson));
+      if (parsed.success) {
+        rubric = parsed.data;
+      }
+    } catch {
+      rubric = null;
+    }
+  }
+
+  let lmsGradeItems: LmsGradeItem[] = [];
+  if (row.lmsGradeItemsJson) {
+    try {
+      const parsed = lmsGradeItemSchema
+        .array()
+        .safeParse(JSON.parse(row.lmsGradeItemsJson));
+      if (parsed.success) {
+        lmsGradeItems = parsed.data;
+      }
+    } catch {
+      lmsGradeItems = [];
+    }
+  }
+
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    semester: row.semester,
+    semesterLabel: row.semesterLabel,
+    isCurrentSemester: row.isCurrentSemester,
+    isExcluded: row.isExcluded,
+    credits: row.credits,
+    numericScore: row.numericScore,
+    letterGrade: row.letterGrade,
+    gradePoint: row.gradePoint,
+    source: row.source,
+    lmsCourseId: row.lmsCourseId,
+    updatedAt: row.updatedAt,
+    rubric,
+    lmsGradeItems,
+  };
+}
 
 export const coursesRoute = new Hono()
   .get("/", async (c) => {
@@ -50,7 +103,7 @@ export const coursesRoute = new Hono()
         : pool;
 
     return c.json({
-      courses: visibleCourses,
+      courses: visibleCourses.map(toCourseDto),
       summary: scope === "current" ? currentSemesterSummary : allTimeSummary,
       activeSemesterLabel,
       currentSemesterSummary,
@@ -60,10 +113,25 @@ export const coursesRoute = new Hono()
   })
   .post("/", zValidator("json", createCourseSchema), async (c) => {
     const body = c.req.valid("json");
-    const grade = resolveCourseGrade({
+    const hasExplicitGrade =
+      body.numericScore !== null || body.letterGrade !== null;
+
+    let grade = resolveCourseGrade({
       numericScore: body.numericScore,
       letterGrade: body.letterGrade,
     });
+
+    if (
+      !hasExplicitGrade &&
+      body.rubric &&
+      body.rubric.gradeMode !== "manual"
+    ) {
+      const evaluated = evaluateCourseRubric(body.rubric);
+      grade =
+        evaluated.gradedWeight === 0
+          ? { numericScore: null, letterGrade: null, gradePoint: null }
+          : resolveCourseGrade({ numericScore: evaluated.effectiveScore });
+    }
 
     const [created] = await db
       .insert(courses)
@@ -81,11 +149,13 @@ export const coursesRoute = new Hono()
         gradePoint: grade.gradePoint,
         source: "manual",
         lmsCourseId: null,
+        rubricJson: body.rubric ? JSON.stringify(body.rubric) : null,
+        lmsGradeItemsJson: "[]",
         updatedAt: Date.now(),
       })
       .returning();
 
-    return c.json({ course: created }, 201);
+    return c.json({ course: toCourseDto(created) }, 201);
   })
   .patch("/:id", zValidator("json", updateCourseSchema), async (c) => {
     const id = c.req.param("id");
@@ -101,19 +171,39 @@ export const coursesRoute = new Hono()
       return c.json({ error: "Mata kuliah tidak ditemukan" }, 404);
     }
 
-    const hasGradeUpdate =
+    const hasGradeOverride =
       body.numericScore !== undefined || body.letterGrade !== undefined;
+    const hasRubricUpdate = body.rubric !== undefined;
 
-    const grade = hasGradeUpdate
-      ? resolveCourseGrade({
-          numericScore: body.numericScore,
-          letterGrade: body.letterGrade,
-        })
-      : {
-          numericScore: existing.numericScore,
-          letterGrade: existing.letterGrade,
-          gradePoint: existing.gradePoint,
-        };
+    let grade = {
+      numericScore: existing.numericScore,
+      letterGrade: existing.letterGrade,
+      gradePoint: existing.gradePoint,
+    };
+
+    if (hasGradeOverride) {
+      grade = resolveCourseGrade({
+        numericScore: body.numericScore,
+        letterGrade: body.letterGrade,
+      });
+    } else if (
+      hasRubricUpdate &&
+      body.rubric &&
+      body.rubric.gradeMode !== "manual"
+    ) {
+      const evaluated = evaluateCourseRubric(body.rubric);
+      grade =
+        evaluated.gradedWeight === 0
+          ? { numericScore: null, letterGrade: null, gradePoint: null }
+          : resolveCourseGrade({ numericScore: evaluated.effectiveScore });
+    }
+
+    const nextRubricJson =
+      body.rubric === undefined
+        ? existing.rubricJson
+        : body.rubric === null
+          ? null
+          : JSON.stringify(body.rubric);
 
     const [updated] = await db
       .update(courses)
@@ -132,12 +222,13 @@ export const coursesRoute = new Hono()
         numericScore: grade.numericScore,
         letterGrade: grade.letterGrade,
         gradePoint: grade.gradePoint,
+        rubricJson: nextRubricJson,
         updatedAt: Date.now(),
       })
       .where(eq(courses.id, id))
       .returning();
 
-    return c.json({ course: updated });
+    return c.json({ course: toCourseDto(updated) });
   })
   .delete("/:id", async (c) => {
     const id = c.req.param("id");

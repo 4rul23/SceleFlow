@@ -21,6 +21,8 @@ export const courses = sqliteTable("courses", {
     .notNull()
     .default("manual"),
   lmsCourseId: text("lms_course_id"),
+  rubricJson: text("rubric_json"),
+  lmsGradeItemsJson: text("lms_grade_items_json"),
   updatedAt: integer("updated_at").notNull(),
 });
 
@@ -73,6 +75,9 @@ export const users = sqliteTable("users", {
   faculty: text("faculty"),
   studyProgram: text("study_program"),
   role: text("role").notNull().default("mahasiswa"),
+  sceleToken: text("scele_token"),
+  sceleUserId: integer("scele_user_id"),
+  sceleBaseUrl: text("scele_base_url"),
   lastLoginAt: integer("last_login_at").notNull(),
   createdAt: integer("created_at").notNull(),
 });

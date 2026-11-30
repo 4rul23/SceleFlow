@@ -1,5 +1,9 @@
 import crypto from "node:crypto";
-import { resolveCourseGrade, type LmsSyncResponse } from "@ddp/shared";
+import {
+  inferDefaultFasilkomCredits,
+  resolveCourseGrade,
+  type LmsSyncResponse,
+} from "@ddp/shared";
 import { desc, eq } from "drizzle-orm";
 import { db } from "../db";
 import { assignments, courses, lmsConnections, users } from "../db/schema";
@@ -93,6 +97,10 @@ async function runSceleSync(): Promise<LmsSyncResponse> {
             numericScore: grade.numericScore,
             letterGrade: grade.letterGrade,
             gradePoint: grade.gradePoint,
+            lmsGradeItemsJson:
+              syncedCourse.lmsGradeItems !== undefined
+                ? JSON.stringify(syncedCourse.lmsGradeItems)
+                : existing.lmsGradeItemsJson,
             updatedAt: now,
           })
           .where(eq(courses.id, existing.id));
@@ -112,12 +120,16 @@ async function runSceleSync(): Promise<LmsSyncResponse> {
           semesterLabel: syncedCourse.semesterLabel,
           isCurrentSemester: syncedCourse.isCurrentSemester,
           isExcluded: Boolean(syncedCourse.isPreEntryAudit),
-          credits: syncedCourse.credits || 3,
+          credits:
+            syncedCourse.credits ||
+            inferDefaultFasilkomCredits(syncedCourse.name, syncedCourse.code),
           numericScore: grade.numericScore,
           letterGrade: grade.letterGrade,
           gradePoint: grade.gradePoint,
           source: "lms",
           lmsCourseId: syncedCourse.lmsCourseId,
+          rubricJson: null,
+          lmsGradeItemsJson: JSON.stringify(syncedCourse.lmsGradeItems ?? []),
           updatedAt: now,
         });
 

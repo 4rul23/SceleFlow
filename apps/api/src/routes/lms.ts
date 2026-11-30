@@ -6,10 +6,12 @@ import {
   type SupportedLmsProviderInfo,
 } from "@ddp/shared";
 import { zValidator } from "@hono/zod-validator";
-import { eq } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { db } from "../db";
-import { lmsConnections } from "../db/schema";
+import { getCookie } from "hono/cookie";
+import { SSO_SESSION_COOKIE_NAME } from "../auth/sso-ui";
+import { db, ensureAuthSchemaReady } from "../db";
+import { lmsConnections, sessions, users } from "../db/schema";
 import {
   SceleAuthError,
   sceleAdapter,
@@ -87,10 +89,46 @@ function buildLmsStatus(
   };
 }
 
+async function findAuthenticatedUser(sessionToken: string | undefined) {
+  if (!sessionToken) return undefined;
+  const [row] = await db
+    .select({ user: users })
+    .from(sessions)
+    .innerJoin(users, eq(sessions.userId, users.id))
+    .where(and(eq(sessions.id, sessionToken), gt(sessions.expiresAt, Date.now())))
+    .limit(1);
+  return row?.user;
+}
+
 async function persistSceleConnectionAndSync(
   loginResult: SceleLoginResult,
-  autoSyncIntervalMinutes: number
+  autoSyncIntervalMinutes: number,
+  sessionToken?: string
 ) {
+  const matchedUser =
+    (await findAuthenticatedUser(sessionToken)) ??
+    (
+      await db
+        .select()
+        .from(users)
+        .where(sql`LOWER(${users.username}) = LOWER(${loginResult.username})`)
+        .limit(1)
+    )[0];
+
+  if (matchedUser) {
+    await db
+      .update(users)
+      .set({
+        sceleToken: loginResult.token,
+        sceleUserId: loginResult.userId,
+        sceleBaseUrl: loginResult.baseUrl,
+        ...(matchedUser.npm === null && loginResult.npm
+          ? { npm: loginResult.npm }
+          : {}),
+      })
+      .where(eq(users.id, matchedUser.id));
+  }
+
   await db
     .insert(lmsConnections)
     .values({
@@ -140,11 +178,14 @@ async function persistSceleConnectionAndSync(
 
 export const lmsRoute = new Hono()
   .get("/status", async (c) => {
+    await ensureAuthSchemaReady();
     const [connection] = await db.select().from(lmsConnections).limit(1);
     return c.json(buildLmsStatus(connection));
   })
   .post("/scele/login", zValidator("json", sceleLoginSchema), async (c) => {
+    await ensureAuthSchemaReady();
     const body = c.req.valid("json");
+    const sessionToken = getCookie(c, SSO_SESSION_COOKIE_NAME);
 
     let loginResult: SceleLoginResult;
     try {
@@ -170,12 +211,15 @@ export const lmsRoute = new Hono()
 
     const result = await persistSceleConnectionAndSync(
       loginResult,
-      body.autoSyncIntervalMinutes
+      body.autoSyncIntervalMinutes,
+      sessionToken
     );
     return c.json(result);
   })
   .post("/scele/token", zValidator("json", sceleTokenSchema), async (c) => {
+    await ensureAuthSchemaReady();
     const body = c.req.valid("json");
+    const sessionToken = getCookie(c, SSO_SESSION_COOKIE_NAME);
 
     let loginResult: SceleLoginResult;
     try {
@@ -200,11 +244,13 @@ export const lmsRoute = new Hono()
 
     const result = await persistSceleConnectionAndSync(
       loginResult,
-      body.autoSyncIntervalMinutes
+      body.autoSyncIntervalMinutes,
+      sessionToken
     );
     return c.json(result);
   })
   .post("/sync", async (c) => {
+    await ensureAuthSchemaReady();
     const [connection] = await db
       .select()
       .from(lmsConnections)
@@ -232,6 +278,7 @@ export const lmsRoute = new Hono()
     return c.json(sync);
   })
   .patch("/settings", zValidator("json", lmsSettingsSchema), async (c) => {
+    await ensureAuthSchemaReady();
     const body = c.req.valid("json");
     const [existing] = await db
       .select()
@@ -265,6 +312,27 @@ export const lmsRoute = new Hono()
     });
   })
   .post("/disconnect", async (c) => {
+    await ensureAuthSchemaReady();
+    const sessionToken = getCookie(c, SSO_SESSION_COOKIE_NAME);
+    const sessionUser = await findAuthenticatedUser(sessionToken);
+
+    if (sessionUser) {
+      await db
+        .update(users)
+        .set({ sceleToken: null, sceleUserId: null })
+        .where(eq(users.id, sessionUser.id));
+    } else {
+      const [currentConn] = await db.select().from(lmsConnections).limit(1);
+      if (currentConn?.username) {
+        await db
+          .update(users)
+          .set({ sceleToken: null, sceleUserId: null })
+          .where(
+            sql`LOWER(${users.username}) = LOWER(${currentConn.username})`
+          );
+      }
+    }
+
     stopAutoSyncScheduler();
     await db.delete(lmsConnections);
     return c.json({

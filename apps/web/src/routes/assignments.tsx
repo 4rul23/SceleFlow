@@ -191,7 +191,9 @@ function AssignmentsPage() {
   });
 
   const authUser = authQuery.data?.authenticated ? authQuery.data.user : null;
-  const mode: DataMode = modeOverride ?? (authUser ? "local" : "preview");
+  const mode: DataMode = authUser
+    ? "local"
+    : (modeOverride ?? (authQuery.isLoading ? "local" : "preview"));
   const isPreview = mode === "preview";
 
   const coursesQuery = useQuery({
@@ -479,63 +481,60 @@ function AssignmentsPage() {
               SCELE &amp; Manual
             </span>
           </h1>
-          {isPreview ? (
+          {!authUser && isPreview ? (
             <p className="mt-1.5 text-[13.5px] text-[var(--text-muted)]">
-              Mode Demo
-              {!authUser ? (
-                <>
-                  {" · "}
-                  <Link
-                    to="/login"
-                    className="font-medium text-[var(--brand-primary)] underline-offset-4 hover:underline"
-                  >
-                    Masuk
-                  </Link>
-                </>
-              ) : null}
+              Mode Demo ·{" "}
+              <Link
+                to="/login"
+                className="font-medium text-[var(--brand-primary)] underline-offset-4 hover:underline"
+              >
+                Masuk
+              </Link>
             </p>
           ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 lg:shrink-0">
-          <div
-            role="group"
-            aria-label="Sumber data daftar tugas"
-            className="relative inline-flex h-10 items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
-          >
-            {(["preview", "local"] as const).map((optionMode) => {
-              const isActive = mode === optionMode;
-              const label = optionMode === "preview" ? "Demo" : "Akun Saya";
-              return (
-                <button
-                  key={optionMode}
-                  type="button"
-                  aria-pressed={isActive}
-                  onClick={() => setModeOverride(optionMode)}
-                  className={cn(
-                    "relative z-10 h-8 cursor-pointer rounded-full px-3.5 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none",
-                    isActive
-                      ? "font-semibold text-[var(--text)]"
-                      : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
-                  )}
-                >
-                  {isActive ? (
-                    <motion.span
-                      layoutId="assignments-mode-pill"
-                      transition={
-                        shouldReduceMotion
-                          ? { duration: 0 }
-                          : { type: "spring", stiffness: 440, damping: 34 }
-                      }
-                      aria-hidden="true"
-                      className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
-                    />
-                  ) : null}
-                  {label}
-                </button>
-              );
-            })}
-          </div>
+          {!authUser && !authQuery.isLoading ? (
+            <div
+              role="group"
+              aria-label="Sumber data daftar tugas"
+              className="relative inline-flex h-10 items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+            >
+              {(["preview", "local"] as const).map((optionMode) => {
+                const isActive = mode === optionMode;
+                const label = optionMode === "preview" ? "Demo" : "Akun Saya";
+                return (
+                  <button
+                    key={optionMode}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => setModeOverride(optionMode)}
+                    className={cn(
+                      "relative z-10 h-8 cursor-pointer rounded-full px-3.5 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none",
+                      isActive
+                        ? "font-semibold text-[var(--text)]"
+                        : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                    )}
+                  >
+                    {isActive ? (
+                      <motion.span
+                        layoutId="assignments-mode-pill"
+                        transition={
+                          shouldReduceMotion
+                            ? { duration: 0 }
+                            : { type: "spring", stiffness: 440, damping: 34 }
+                        }
+                        aria-hidden="true"
+                        className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
+                      />
+                    ) : null}
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
 
           {!isGuestAccountView ? (
             <button
@@ -762,8 +761,8 @@ function AssignmentsPage() {
             className="card-studio p-5 sm:p-6"
           >
             {isPreview ? (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="flex flex-col justify-between gap-1.5 rounded-2xl border border-[var(--border)]/70 bg-[var(--bg)]/55 p-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:gap-0">
+                <div className="flex flex-col justify-between gap-1.5 sm:pr-5">
                   <span className="text-[13px] font-medium text-[var(--text-muted)]">
                     Aktif
                   </span>
@@ -786,7 +785,7 @@ function AssignmentsPage() {
                   </div>
                 </div>
 
-                <div className="flex flex-col justify-between gap-1.5 rounded-2xl border border-[var(--border)]/70 bg-[var(--bg)]/55 p-4">
+                <div className="flex flex-col justify-between gap-1.5 border-t border-[var(--border)]/70 pt-3 sm:border-t-0 sm:border-l sm:pl-5 sm:pt-0 lg:border-l lg:px-5">
                   <span className="text-[13px] font-medium text-[var(--text-muted)]">
                     Tunggu Nilai
                   </span>
@@ -800,7 +799,7 @@ function AssignmentsPage() {
                   </div>
                 </div>
 
-                <div className="flex flex-col justify-between gap-1.5 rounded-2xl border border-[var(--border)]/70 bg-[var(--bg)]/55 p-4">
+                <div className="flex flex-col justify-between gap-1.5 border-t border-[var(--border)]/70 pt-3 sm:pr-5 lg:border-t-0 lg:border-l lg:px-5 lg:pt-0">
                   <span className="text-[13px] font-medium text-[var(--text-muted)]">
                     Belum Rilis
                   </span>
@@ -814,7 +813,7 @@ function AssignmentsPage() {
                   </div>
                 </div>
 
-                <div className="flex flex-col justify-between gap-1.5 rounded-2xl border border-[var(--border)]/70 bg-[var(--bg)]/55 p-4">
+                <div className="flex flex-col justify-between gap-1.5 border-t border-[var(--border)]/70 pt-3 sm:border-l sm:pl-5 lg:border-t-0 lg:border-l lg:px-5 lg:pt-0">
                   <span className="text-[13px] font-medium text-[var(--text-muted)]">
                     Dinilai
                   </span>
@@ -911,8 +910,8 @@ function AssignmentsPage() {
             </div>
           </section>
 
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2.5">
               <div
                 role="group"
                 aria-label={
@@ -998,11 +997,8 @@ function AssignmentsPage() {
               ) : null}
             </div>
 
-            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-              <div className="relative min-w-0 flex-1 sm:max-w-md">
-                <label htmlFor="assignments-inline-search" className="sr-only">
-                  Cari tugas berdasarkan judul atau mata kuliah
-                </label>
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between lg:min-w-0 lg:flex-1 lg:justify-end">
+              <div className="relative min-w-0 flex-1 sm:max-w-xs">
                 <div className="flex h-10 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-[border-color] duration-150 focus-within:border-[var(--brand-primary)] motion-reduce:transition-none">
                   <SearchIcon />
                   <input
@@ -1010,6 +1006,7 @@ function AssignmentsPage() {
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
+                    aria-label="Cari tugas berdasarkan judul atau mata kuliah"
                     placeholder="Filter judul tugas atau mata kuliah..."
                     className="w-full min-w-0 bg-transparent text-[14px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
                   />
@@ -1026,7 +1023,7 @@ function AssignmentsPage() {
                 </div>
               </div>
 
-              <div className="tabular-nums text-[13px] font-medium text-[var(--text-muted)]">
+              <div className="tabular-nums shrink-0 text-[13px] font-medium text-[var(--text-muted)]">
                 Menampilkan {filteredAssignments.length} dari{" "}
                 {allAssignments.length} item
               </div>
@@ -1060,13 +1057,15 @@ function AssignmentsPage() {
                 >
                   Coba Lagi
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setModeOverride("preview")}
-                  className="inline-flex h-9 shrink-0 cursor-pointer items-center rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-[opacity] duration-150 hover:opacity-90 motion-reduce:transition-none"
-                >
-                  Kembali ke Demo
-                </button>
+                {!authUser ? (
+                  <button
+                    type="button"
+                    onClick={() => setModeOverride("preview")}
+                    className="inline-flex h-9 shrink-0 cursor-pointer items-center rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-[opacity] duration-150 hover:opacity-90 motion-reduce:transition-none"
+                  >
+                    Kembali ke Demo
+                  </button>
+                ) : null}
               </div>
             </div>
           ) : allAssignments.length === 0 ? (
@@ -1143,13 +1142,15 @@ function AssignmentsPage() {
                       <PlusIcon />
                       <span>Tambah Manual</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setModeOverride("preview")}
-                      className="inline-flex h-10 cursor-pointer items-center justify-center rounded-full px-3.5 text-[13.5px] font-medium text-[var(--text-muted)] transition-[color,background-color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
-                    >
-                      Lihat Demo
-                    </button>
+                    {!authUser ? (
+                      <button
+                        type="button"
+                        onClick={() => setModeOverride("preview")}
+                        className="inline-flex h-10 cursor-pointer items-center justify-center rounded-full px-3.5 text-[13.5px] font-medium text-[var(--text-muted)] transition-[color,background-color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
+                      >
+                        Lihat Demo
+                      </button>
+                    ) : null}
                   </>
                 )}
               </div>
@@ -1342,11 +1343,9 @@ function AssignmentsPage() {
                         </button>
                       ) : null}
 
-                      <label className="sr-only" htmlFor={`status-${task.id}`}>
-                        Status {task.title}
-                      </label>
                       <select
                         id={`status-${task.id}`}
+                        aria-label={`Status ${task.title}`}
                         value={task.status}
                         disabled={isStatusPending}
                         onChange={(e) => {

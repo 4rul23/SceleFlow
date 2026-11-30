@@ -1,4 +1,8 @@
-import type { AssignmentStatus } from "@ddp/shared";
+import {
+  inferDefaultFasilkomCredits,
+  type AssignmentStatus,
+  type LmsGradeItem,
+} from "@ddp/shared";
 import type {
   LmsAdapter,
   LmsSyncResult,
@@ -30,6 +34,8 @@ export interface SceleLoginResult {
   username: string;
   fullName: string;
   baseUrl: string;
+  npm?: string | null;
+  cleanFullName?: string;
 }
 
 export interface MoodleCourseRaw {
@@ -56,6 +62,7 @@ interface MoodleSiteInfoRaw {
   userid?: number;
   username?: string;
   fullname?: string;
+  firstname?: string;
   sitename?: string;
   exception?: string;
   errorcode?: string;
@@ -101,21 +108,62 @@ interface MoodleSubmissionStatusResponse {
   };
 }
 
+interface MoodleGradeItemRaw {
+  id?: number;
+  itemname?: string | null;
+  itemtype?: string;
+  itemmodule?: string | null;
+  graderaw?: number | null;
+  grademin?: number | null;
+  grademax?: number | null;
+  percentageformatted?: string | null;
+}
+
 interface MoodleGradeItemsResponse {
   usergrades?: Array<{
     courseid?: number;
-    gradeitems?: Array<{
-      itemtype?: string;
-      graderaw?: number | null;
-      grademin?: number | null;
-      grademax?: number | null;
-      percentageformatted?: string | null;
-    }>;
+    gradeitems?: MoodleGradeItemRaw[];
   }>;
 }
 
 export function normalizeSceleBaseUrl(baseUrl: string): string {
   return baseUrl.trim().replace(/\/+$/, "");
+}
+
+export function parseSceleStudentIdentity(
+  siteInfo: { fullname?: string; firstname?: string; username?: string },
+  idnumber?: string | null
+): { npm: string | null; cleanFullName: string } {
+  const trimmedId = idnumber?.trim();
+  const npm =
+    trimmedId && /^\d{10}$/.test(trimmedId)
+      ? trimmedId
+      : (siteInfo.firstname?.match(/\b(\d{10})\b/)?.[1] ??
+        siteInfo.fullname?.match(/\b(\d{10})\b/)?.[1] ??
+        null);
+
+  let cleanFullName = "";
+  for (const candidate of [siteInfo.fullname, siteInfo.firstname]) {
+    if (!candidate) continue;
+    const stripped = candidate
+      .replace(/\s*-\s*\d{10}\b.*$/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (stripped) {
+      cleanFullName = stripped;
+      break;
+    }
+  }
+
+  if (!cleanFullName) {
+    cleanFullName =
+      siteInfo.fullname?.trim() ||
+      siteInfo.firstname?.trim() ||
+      siteInfo.username?.trim() ||
+      "";
+  }
+
+  return { npm, cleanFullName };
 }
 
 /**
@@ -519,6 +567,71 @@ export function cleanCourseName(course: MoodleCourseRaw): string {
   return (decoded || `Course ${course.id}`).slice(0, 160);
 }
 
+function extractCourseGradeItems(
+  response: MoodleGradeItemsResponse
+): LmsGradeItem[] {
+  const items = response.usergrades?.[0]?.gradeitems;
+  if (!items || items.length === 0) return [];
+
+  const result: LmsGradeItem[] = [];
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    if (!item) continue;
+    if (item.itemtype === "course" || item.itemtype === "category") {
+      continue;
+    }
+
+    const cleanedName = decodeHtmlEntities(item.itemname ?? "")
+      .replace(/<[^>]*>/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (!cleanedName) {
+      continue;
+    }
+
+    const score =
+      typeof item.graderaw === "number" && Number.isFinite(item.graderaw)
+        ? Number(item.graderaw.toFixed(2))
+        : null;
+
+    const maxScore =
+      typeof item.grademax === "number" &&
+      Number.isFinite(item.grademax) &&
+      item.grademax > 0
+        ? Number(item.grademax.toFixed(2))
+        : null;
+
+    let percentage: number | null = null;
+    if (score !== null && maxScore !== null && maxScore > 0) {
+      percentage = Number(
+        Math.max(0, Math.min(100, (score / maxScore) * 100)).toFixed(2)
+      );
+    } else if (item.percentageformatted) {
+      const parsed = Number.parseFloat(
+        item.percentageformatted.replace(/[^\d.,-]/g, "").replace(",", ".")
+      );
+      if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) {
+        percentage = Number(parsed.toFixed(2));
+      }
+    }
+
+    result.push({
+      id:
+        item.id !== undefined
+          ? String(item.id)
+          : `${item.itemtype ?? "item"}-${index}`,
+      name: cleanedName,
+      itemModule: item.itemmodule?.trim() || item.itemtype?.trim() || null,
+      score,
+      maxScore,
+      percentage,
+    });
+  }
+
+  return result;
+}
+
 function extractCourseNumericScore(
   response: MoodleGradeItemsResponse
 ): number | null {
@@ -651,6 +764,30 @@ async function callMoodleWs<T>(
 export class SceleAdapter implements LmsAdapter {
   readonly provider = "moodle" as const;
 
+  private async resolveStudentIdentity(
+    baseUrl: string,
+    token: string,
+    siteInfo: MoodleSiteInfoRaw
+  ): Promise<{ npm: string | null; cleanFullName: string }> {
+    let idnumber: string | null = null;
+    if (siteInfo.userid) {
+      try {
+        const users = await callMoodleWs<Array<{ idnumber?: string }>>(
+          baseUrl,
+          token,
+          "core_user_get_users_by_field",
+          { field: "id", values: [String(siteInfo.userid)] }
+        );
+        if (Array.isArray(users) && typeof users[0]?.idnumber === "string") {
+          idnumber = users[0].idnumber;
+        }
+      } catch {
+        // Non-fatal: site may restrict user lookup; fall back to siteInfo fields.
+      }
+    }
+    return parseSceleStudentIdentity(siteInfo, idnumber);
+  }
+
   async login(input: {
     baseUrl: string;
     username: string;
@@ -720,12 +857,25 @@ export class SceleAdapter implements LmsAdapter {
       );
     }
 
+    const identity = await this.resolveStudentIdentity(
+      baseUrl,
+      tokenData.token,
+      siteInfo
+    );
+    const cleanFullName =
+      identity.cleanFullName ||
+      siteInfo.fullname ||
+      siteInfo.username ||
+      input.username;
+
     return {
       token: tokenData.token,
       userId: siteInfo.userid,
       username: siteInfo.username || input.username,
-      fullName: siteInfo.fullname || siteInfo.username || input.username,
+      fullName: cleanFullName,
       baseUrl,
+      npm: identity.npm,
+      cleanFullName,
     };
   }
 
@@ -752,12 +902,21 @@ export class SceleAdapter implements LmsAdapter {
       );
     }
 
+    const identity = await this.resolveStudentIdentity(baseUrl, token, siteInfo);
+    const cleanFullName =
+      identity.cleanFullName ||
+      siteInfo.fullname ||
+      siteInfo.username ||
+      "Mahasiswa UI";
+
     return {
       token,
       userId: siteInfo.userid,
       username: siteInfo.username || "mahasiswa",
-      fullName: siteInfo.fullname || siteInfo.username || "Mahasiswa UI",
+      fullName: cleanFullName,
       baseUrl,
+      npm: identity.npm,
+      cleanFullName,
     };
   }
 
@@ -1049,7 +1208,10 @@ export class SceleAdapter implements LmsAdapter {
     });
 
     // Best-effort gradebook fetch per active course with bounded concurrency
-    const scoreByCourseId = new Map<number, number | null>();
+    const gradeDataByCourseId = new Map<
+      number,
+      { numericScore: number | null; gradeItems: LmsGradeItem[] }
+    >();
     await runWithConcurrency(activeCourseIds, 4, async (courseId) => {
       try {
         const gradesRes = await callMoodleWs<MoodleGradeItemsResponse>(
@@ -1058,24 +1220,37 @@ export class SceleAdapter implements LmsAdapter {
           "gradereport_user_get_grade_items",
           { courseid: courseId, userid: userId }
         );
-        scoreByCourseId.set(courseId, extractCourseNumericScore(gradesRes));
+        gradeDataByCourseId.set(courseId, {
+          numericScore: extractCourseNumericScore(gradesRes),
+          gradeItems: extractCourseGradeItems(gradesRes),
+        });
       } catch (err) {
         if (err instanceof SceleAuthError) throw err;
-        scoreByCourseId.set(courseId, null);
+        gradeDataByCourseId.set(courseId, {
+          numericScore: null,
+          gradeItems: [],
+        });
       }
     });
 
-    const syncedCourses: SyncedCourseRecord[] = resolvedCourses.map((item) => ({
-      lmsCourseId: String(item.course.id),
-      code: item.extractedCode,
-      name: item.cleanedName,
-      semester: item.semester,
-      semesterLabel: item.semesterLabel,
-      isCurrentSemester: item.isCurrentSemester,
-      isPreEntryAudit: item.isPreEntryAudit,
-      credits: 3,
-      numericScore: scoreByCourseId.get(item.course.id) ?? null,
-    }));
+    const syncedCourses: SyncedCourseRecord[] = resolvedCourses.map((item) => {
+      const gradeData = gradeDataByCourseId.get(item.course.id);
+      return {
+        lmsCourseId: String(item.course.id),
+        code: item.extractedCode,
+        name: item.cleanedName,
+        semester: item.semester,
+        semesterLabel: item.semesterLabel,
+        isCurrentSemester: item.isCurrentSemester,
+        isPreEntryAudit: item.isPreEntryAudit,
+        credits: inferDefaultFasilkomCredits(
+          item.cleanedName,
+          item.extractedCode
+        ),
+        numericScore: gradeData?.numericScore ?? null,
+        lmsGradeItems: gradeData?.gradeItems,
+      };
+    });
 
     return {
       activeSemesterLabel: detected.activeSemesterLabel,

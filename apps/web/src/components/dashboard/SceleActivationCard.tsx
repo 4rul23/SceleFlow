@@ -8,6 +8,7 @@ type ActivationTab = "password" | "token";
 
 interface SceleActivationCardProps {
   defaultUsername?: string;
+  lockUsername?: boolean;
   id?: string;
   compact?: boolean;
   onConnected?: () => void;
@@ -77,12 +78,15 @@ function ExternalLinkIcon() {
 
 export function SceleActivationCard({
   defaultUsername = "",
+  lockUsername,
   id,
   compact = false,
   onConnected,
 }: SceleActivationCardProps) {
   const queryClient = useQueryClient();
   const shouldReduceMotion = useReducedMotion();
+  const isUsernameLocked = lockUsername ?? Boolean(defaultUsername);
+  const showLockedIdentity = Boolean(isUsernameLocked && defaultUsername);
 
   const [activeTab, setActiveTab] = useState<ActivationTab>("password");
   const [username, setUsername] = useState(defaultUsername);
@@ -94,10 +98,10 @@ export function SceleActivationCard({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    if (defaultUsername && !username) {
+    if (defaultUsername && (isUsernameLocked || !username)) {
       setUsername(defaultUsername);
     }
-  }, [defaultUsername, username]);
+  }, [defaultUsername, isUsernameLocked, username]);
 
   async function handleSuccess(syncMessage?: string) {
     setPassword("");
@@ -153,9 +157,15 @@ export function SceleActivationCard({
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    const trimmedUsername = username.trim();
+    const trimmedUsername = (
+      showLockedIdentity ? defaultUsername : username
+    ).trim();
     if (!trimmedUsername || !password) {
-      setErrorMessage("Masukkan username UI dan password SCELE terlebih dahulu.");
+      setErrorMessage(
+        showLockedIdentity
+          ? "Masukkan password SSO UI terlebih dahulu."
+          : "Masukkan username dan password SSO UI terlebih dahulu."
+      );
       return;
     }
 
@@ -199,8 +209,9 @@ export function SceleActivationCard({
       }
       aria-label="Aktifkan Sinkronisasi SCELE"
       className={cn(
-        "card-studio border border-[var(--brand-primary)]/20",
-        compact ? "p-4 sm:p-5" : "p-5 sm:p-6"
+        compact
+          ? "rounded-2xl bg-[var(--surface-muted)]/45 p-4"
+          : "card-studio border border-[var(--brand-primary)]/20 p-5 sm:p-6"
       )}
     >
       <div
@@ -221,10 +232,11 @@ export function SceleActivationCard({
           <p
             className={cn(
               "text-[var(--text-muted)]",
-              compact ? "text-[12.5px]" : "text-[13.5px]"
+              compact ? "text-[13px]" : "text-[13.5px]"
             )}
           >
-            Hubungkan SCELE sekali untuk sinkron otomatis.
+            Konfirmasi password SSO UI sekali untuk mengaktifkan sinkronisasi
+            otomatis SCELE.
           </p>
         </div>
 
@@ -235,8 +247,8 @@ export function SceleActivationCard({
         >
           {(
             [
-              { key: "password", label: "Password UI" },
-              { key: "token", label: "Token SCELE" },
+              { key: "password", label: "Password SSO UI" },
+              { key: "token", label: "Token Manual" },
             ] as const
           ).map((tab) => {
             const isActive = activeTab === tab.key;
@@ -296,60 +308,101 @@ export function SceleActivationCard({
           onSubmit={handlePasswordSubmit}
           className={cn("mt-4", compact ? "space-y-3" : "space-y-3.5")}
         >
-          <div
-            className={cn(
-              "grid gap-3",
-              compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"
-            )}
-          >
-            <div className="space-y-1.5">
-              <label
-                htmlFor={`${idPrefix}-username`}
-                className="block text-[12.5px] font-medium text-[var(--text)]"
-              >
-                Username UI
-              </label>
-              <input
-                id={`${idPrefix}-username`}
-                type="text"
-                autoComplete="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="contoh: budi.santoso"
-                className="h-10 w-full rounded-2xl border border-[var(--border)] bg-[var(--bg)] px-3.5 text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)]/75 transition-[border-color] duration-150 focus:border-[var(--brand-primary)] focus:outline-none motion-reduce:transition-none"
-              />
-            </div>
+          {showLockedIdentity ? (
+            <div className="space-y-3">
+              <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg)] px-3.5 py-1.5 text-[13px] text-[var(--text-muted)]">
+                <span>Akun SSO UI:</span>
+                <span className="truncate font-semibold text-[var(--text)]">
+                  @{defaultUsername}
+                </span>
+              </div>
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor={`${idPrefix}-password`}
-                className="block text-[12.5px] font-medium text-[var(--text)]"
-              >
-                Password UI
-              </label>
-              <div className="relative">
-                <input
-                  id={`${idPrefix}-password`}
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password akun UI / SCELE"
-                  className="h-10 w-full rounded-2xl border border-[var(--border)] bg-[var(--bg)] pr-10 pl-3.5 text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)]/75 transition-[border-color] duration-150 focus:border-[var(--brand-primary)] focus:outline-none motion-reduce:transition-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={
-                    showPassword ? "Sembunyikan password" : "Tampilkan password"
-                  }
-                  className="absolute top-1/2 right-2 inline-flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
+              <div className="space-y-1.5">
+                <label
+                  htmlFor={`${idPrefix}-password`}
+                  className="block text-[13px] font-medium text-[var(--text)]"
                 >
-                  <EyeIcon open={showPassword} />
-                </button>
+                  Password SSO UI
+                </label>
+                <div className="relative">
+                  <input
+                    id={`${idPrefix}-password`}
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Password akun SSO UI"
+                    className="h-10 w-full rounded-2xl border border-[var(--border)] bg-[var(--bg)] pr-10 pl-3.5 text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)]/75 transition-[border-color] duration-150 focus:border-[var(--brand-primary)] focus:outline-none motion-reduce:transition-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={
+                      showPassword ? "Sembunyikan password" : "Tampilkan password"
+                    }
+                    className="absolute top-1/2 right-2 inline-flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
+                  >
+                    <EyeIcon open={showPassword} />
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div
+              className={cn(
+                "grid gap-3",
+                compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"
+              )}
+            >
+              <div className="space-y-1.5">
+                <label
+                  htmlFor={`${idPrefix}-username`}
+                  className="block text-[13px] font-medium text-[var(--text)]"
+                >
+                  Username SSO UI
+                </label>
+                <input
+                  id={`${idPrefix}-username`}
+                  type="text"
+                  autoComplete="username"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="contoh: nama.mahasiswa"
+                  className="h-10 w-full rounded-2xl border border-[var(--border)] bg-[var(--bg)] px-3.5 text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)]/75 transition-[border-color] duration-150 focus:border-[var(--brand-primary)] focus:outline-none motion-reduce:transition-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor={`${idPrefix}-password`}
+                  className="block text-[13px] font-medium text-[var(--text)]"
+                >
+                  Password SSO UI
+                </label>
+                <div className="relative">
+                  <input
+                    id={`${idPrefix}-password`}
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Password akun SSO UI"
+                    className="h-10 w-full rounded-2xl border border-[var(--border)] bg-[var(--bg)] pr-10 pl-3.5 text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)]/75 transition-[border-color] duration-150 focus:border-[var(--brand-primary)] focus:outline-none motion-reduce:transition-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={
+                      showPassword ? "Sembunyikan password" : "Tampilkan password"
+                    }
+                    className="absolute top-1/2 right-2 inline-flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
+                  >
+                    <EyeIcon open={showPassword} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div
             className={cn(
@@ -357,8 +410,9 @@ export function SceleActivationCard({
               compact ? "" : "sm:flex-row sm:items-center sm:justify-between"
             )}
           >
-            <p className="text-[12px] text-[var(--text-muted)]">
-              Password dikirim sekali ke SCELE dan tidak disimpan.
+            <p className="text-[13px] text-[var(--text-muted)]">
+              Password dipakai sekali untuk membuat token SCELE dan tidak
+              disimpan.
             </p>
             <button
               type="submit"
@@ -367,7 +421,7 @@ export function SceleActivationCard({
             >
               {passwordMutation.isPending
                 ? "Menyinkronkan..."
-                : "Aktifkan Auto-Sync"}
+                : "Hubungkan SCELE"}
             </button>
           </div>
         </form>
@@ -379,9 +433,9 @@ export function SceleActivationCard({
           <div className="space-y-1.5">
             <label
               htmlFor={`${idPrefix}-token`}
-              className="block text-[12.5px] font-medium text-[var(--text)]"
+              className="block text-[13px] font-medium text-[var(--text)]"
             >
-              Token SCELE
+              Token Manual SCELE
             </label>
             <div className="relative">
               <input
@@ -413,7 +467,7 @@ export function SceleActivationCard({
               compact ? "" : "sm:flex-row sm:items-center sm:justify-between"
             )}
           >
-            <p className="text-[12px] text-[var(--text-muted)]">
+            <p className="text-[13px] text-[var(--text-muted)]">
               Tempel Security key dari halaman token SCELE.{" "}
               <a
                 href={SCELE_MANAGE_TOKEN_URL}

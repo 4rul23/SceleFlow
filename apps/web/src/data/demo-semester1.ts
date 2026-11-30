@@ -77,6 +77,8 @@ export const DEMO_SEMESTER1_COURSES: ReadonlyArray<DemoSemester1Course> = [
     unreleasedCount: 1,
     source: "manual",
     lmsCourseId: null,
+    rubric: null,
+    lmsGradeItems: [],
     updatedAt: DEMO_UPDATED_AT,
   },
   {
@@ -99,6 +101,8 @@ export const DEMO_SEMESTER1_COURSES: ReadonlyArray<DemoSemester1Course> = [
     unreleasedCount: 1,
     source: "manual",
     lmsCourseId: null,
+    rubric: null,
+    lmsGradeItems: [],
     updatedAt: DEMO_UPDATED_AT,
   },
   {
@@ -121,6 +125,8 @@ export const DEMO_SEMESTER1_COURSES: ReadonlyArray<DemoSemester1Course> = [
     unreleasedCount: 1,
     source: "manual",
     lmsCourseId: null,
+    rubric: null,
+    lmsGradeItems: [],
     updatedAt: DEMO_UPDATED_AT,
   },
   {
@@ -143,6 +149,8 @@ export const DEMO_SEMESTER1_COURSES: ReadonlyArray<DemoSemester1Course> = [
     unreleasedCount: 1,
     source: "manual",
     lmsCourseId: null,
+    rubric: null,
+    lmsGradeItems: [],
     updatedAt: DEMO_UPDATED_AT,
   },
   {
@@ -165,6 +173,8 @@ export const DEMO_SEMESTER1_COURSES: ReadonlyArray<DemoSemester1Course> = [
     unreleasedCount: 0,
     source: "manual",
     lmsCourseId: null,
+    rubric: null,
+    lmsGradeItems: [],
     updatedAt: DEMO_UPDATED_AT,
   },
   {
@@ -187,6 +197,8 @@ export const DEMO_SEMESTER1_COURSES: ReadonlyArray<DemoSemester1Course> = [
     unreleasedCount: 0,
     source: "manual",
     lmsCourseId: null,
+    rubric: null,
+    lmsGradeItems: [],
     updatedAt: DEMO_UPDATED_AT,
   },
 ];

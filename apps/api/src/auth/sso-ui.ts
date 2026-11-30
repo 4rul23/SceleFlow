@@ -188,3 +188,167 @@ export async function validateCasTicket(
   const xml = await response.text();
   return parseCasValidateXml(xml);
 }
+
+const CAS_DIRECT_TIMEOUT_MS = 8_000;
+
+function extractCookieHeader(headers: Headers): string | null {
+  const getSetCookie = (
+    headers as Headers & { getSetCookie?: () => string[] }
+  ).getSetCookie;
+
+  let rawCookies: string[] = [];
+  if (typeof getSetCookie === "function") {
+    rawCookies = getSetCookie.call(headers);
+  } else {
+    const combined = headers.get("set-cookie");
+    if (combined) {
+      rawCookies = combined.split(/,(?=\s*[A-Za-z0-9_.-]+=)/);
+    }
+  }
+
+  const pairs = rawCookies
+    .map((entry) => entry.split(";")[0]?.trim())
+    .filter((pair): pair is string => Boolean(pair && pair.includes("=")));
+
+  return pairs.length > 0 ? pairs.join("; ") : null;
+}
+
+function extractHiddenInputValue(html: string, fieldName: string): string | null {
+  const inputTags = html.match(/<input\b[^>]*>/gi) ?? [];
+  const namePattern = new RegExp(`\\bname=["']${fieldName}["']`, "i");
+  for (const tag of inputTags) {
+    if (!namePattern.test(tag)) continue;
+    const valueMatch = tag.match(/\bvalue=["']([^"']*)["']/i);
+    if (valueMatch) {
+      return decodeXmlEntities(valueMatch[1]);
+    }
+  }
+  return null;
+}
+
+function resolveCasFormAction(
+  html: string,
+  loginPageUrl: string,
+  casBaseUrl: string
+): string {
+  const formMatch = html.match(/<form\b[^>]*\baction=["']([^"']+)["'][^>]*>/i);
+  if (!formMatch?.[1]) {
+    return loginPageUrl;
+  }
+
+  const rawAction = decodeXmlEntities(formMatch[1]);
+  try {
+    const baseForResolution = loginPageUrl.endsWith("/")
+      ? loginPageUrl
+      : `${casBaseUrl}/login`;
+    return new URL(rawAction, baseForResolution).toString();
+  } catch {
+    return loginPageUrl;
+  }
+}
+
+export async function authenticateSsoUiCredentials(
+  username: string,
+  password: string,
+  serviceUrl: string
+): Promise<CasValidationResult | null> {
+  const { casBaseUrl } = getSsoConfig();
+  const loginUrl = `${casBaseUrl}/login?service=${encodeURIComponent(
+    serviceUrl
+  )}`;
+
+  try {
+    const loginPageRes = await fetch(loginUrl, {
+      method: "GET",
+      redirect: "manual",
+      headers: {
+        Accept: "text/html,application/xhtml+xml",
+      },
+      signal: AbortSignal.timeout(CAS_DIRECT_TIMEOUT_MS),
+    });
+
+    if (!loginPageRes.ok) {
+      return null;
+    }
+
+    const html = await loginPageRes.text();
+    const lt = extractHiddenInputValue(html, "lt");
+    const execution = extractHiddenInputValue(html, "execution");
+    if (!lt || !execution) {
+      return null;
+    }
+
+    const cookieHeader = extractCookieHeader(loginPageRes.headers);
+    const postUrl = resolveCasFormAction(html, loginUrl, casBaseUrl);
+
+    const formBody = new URLSearchParams({
+      username,
+      password,
+      lt,
+      execution,
+      _eventId: "submit",
+    });
+
+    const postHeaders: Record<string, string> = {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "text/html,application/xhtml+xml",
+    };
+    if (cookieHeader) {
+      postHeaders.Cookie = cookieHeader;
+    }
+
+    const postRes = await fetch(postUrl, {
+      method: "POST",
+      redirect: "manual",
+      headers: postHeaders,
+      body: formBody.toString(),
+      signal: AbortSignal.timeout(CAS_DIRECT_TIMEOUT_MS),
+    });
+
+    if (
+      postRes.status === 301 ||
+      postRes.status === 302 ||
+      postRes.status === 303
+    ) {
+      const location = postRes.headers.get("location");
+      if (!location) return null;
+
+      let ticket: string | null = null;
+      try {
+        ticket = new URL(location, postUrl).searchParams.get("ticket");
+      } catch {
+        const match = location.match(/[?&]ticket=([^&#]+)/);
+        ticket = match ? decodeURIComponent(match[1]) : null;
+      }
+
+      if (!ticket) {
+        return null;
+      }
+
+      return await validateCasTicket(ticket, serviceUrl);
+    }
+
+    if (postRes.status === 200) {
+      const postHtml = await postRes.text();
+      const hasFailureMarker =
+        /<[^>]*\bid=["']msg["'][^>]*\bclass=["'][^"']*\berrors\b/i.test(
+          postHtml
+        ) ||
+        /<div[^>]*\bclass=["'][^"']*\berrors\b/i.test(postHtml) ||
+        /authenticationFailure/i.test(postHtml) ||
+        /tidak tepat|\bsalah\b|credentials/i.test(postHtml);
+
+      if (hasFailureMarker) {
+        return {
+          ok: false,
+          code: "INVALID_CREDENTIALS",
+          message: "Username atau password SSO UI salah.",
+        };
+      }
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}

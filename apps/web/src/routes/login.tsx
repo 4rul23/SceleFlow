@@ -12,6 +12,26 @@ export const Route = createFileRoute("/login")({
 
 const DEFAULT_SCELE_URL = "https://scele.cs.ui.ac.id";
 
+function CheckCircleIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <circle cx="10" cy="10" r="7.5" />
+      <path d="M6.8 10.2l2.2 2.2 4.3-4.6" />
+    </svg>
+  );
+}
+
 function EyeIcon({ open }: { open: boolean }) {
   if (open) {
     return (
@@ -121,7 +141,7 @@ function LoginPage() {
 
     const trimmedUsername = username.trim();
     if (!trimmedUsername || !password) {
-      setErrorMessage("Masukkan username UI dan password terlebih dahulu.");
+      setErrorMessage("Masukkan username dan password SSO UI terlebih dahulu.");
       return;
     }
 
@@ -190,7 +210,7 @@ function LoginPage() {
               <h1 className="text-[20px] font-semibold leading-snug tracking-[-0.025em] text-[var(--text)]">
                 {authUser.fullName} (@{authUser.username})
               </h1>
-              {authUser.npm || authUser.studyProgram ? (
+              {authUser.npm || authUser.studyProgram || authUser.faculty ? (
                 <p className="mt-0.5 tabular-nums text-[13px] text-[var(--text-muted)]">
                   {[
                     authUser.npm ? `NPM ${authUser.npm}` : null,
@@ -208,23 +228,23 @@ function LoginPage() {
               Memeriksa status SCELE...
             </p>
           ) : isSceleConnected ? (
-            <p className="mt-4 text-[13.5px] text-[var(--text-muted)]">
-              Akun UI dan auto-sync SCELE aktif.
-            </p>
-          ) : (
-            <div className="mt-4 space-y-3">
-              <p className="text-[13.5px] text-[var(--text-muted)]">
-                {needsSceleActivation
-                  ? "SSO UI aktif. Hubungkan SCELE sekali di bawah."
-                  : "Hubungkan SCELE sekali di bawah."}
-              </p>
+            <div
+              role="status"
+              className="mt-4 inline-flex w-full items-center gap-2 rounded-2xl bg-[var(--success)]/10 px-4 py-3 text-[13px] font-medium text-[var(--success)]"
+            >
+              <CheckCircleIcon />
+              <span>SSO UI &amp; Auto-Sync SCELE aktif</span>
+            </div>
+          ) : needsSceleActivation ? (
+            <div className="mt-5">
               <SceleActivationCard
                 defaultUsername={authUser.username}
+                lockUsername
                 compact
                 onConnected={() => void navigate({ to: "/" })}
               />
             </div>
-          )}
+          ) : null}
 
           {errorMessage ? (
             <div
@@ -254,14 +274,15 @@ function LoginPage() {
         </section>
       ) : (
         <section
-          aria-label="Masuk ke SceleFlow"
+          aria-label="Masuk dengan SSO UI"
           className="card-studio p-6 sm:p-7"
         >
           <h1 className="text-[24px] font-semibold tracking-[-0.03em] text-[var(--text)]">
-            Masuk ke SceleFlow
+            Masuk dengan SSO UI
           </h1>
           <p className="mt-1.5 text-[13.5px] text-[var(--text-muted)]">
-            Masuk akun UI untuk sinkronisasi SCELE otomatis.
+            Satu langkah untuk masuk akun UI sekaligus menyinkronkan mata kuliah,
+            tugas, dan nilai SCELE.
           </p>
 
           {errorMessage ? (
@@ -279,7 +300,7 @@ function LoginPage() {
                 htmlFor="login-username"
                 className="block text-[13px] font-medium text-[var(--text)]"
               >
-                Username UI
+                Username SSO UI
               </label>
               <input
                 id="login-username"
@@ -287,7 +308,7 @@ function LoginPage() {
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="contoh: budi.santoso"
+                placeholder="contoh: nama.mahasiswa"
                 className="h-11 w-full rounded-2xl border border-[var(--border)] bg-[var(--bg)] px-3.5 text-[14px] text-[var(--text)] placeholder:text-[var(--text-muted)]/75 transition-[border-color] duration-150 focus:border-[var(--brand-primary)] focus:outline-none motion-reduce:transition-none"
               />
             </div>
@@ -297,7 +318,7 @@ function LoginPage() {
                 htmlFor="login-password"
                 className="block text-[13px] font-medium text-[var(--text)]"
               >
-                Password
+                Password SSO UI
               </label>
               <div className="relative">
                 <input
@@ -306,7 +327,7 @@ function LoginPage() {
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password akun UI / SCELE"
+                  placeholder="Password akun SSO UI"
                   className="h-11 w-full rounded-2xl border border-[var(--border)] bg-[var(--bg)] pr-11 pl-3.5 text-[14px] text-[var(--text)] placeholder:text-[var(--text-muted)]/75 transition-[border-color] duration-150 focus:border-[var(--brand-primary)] focus:outline-none motion-reduce:transition-none"
                 />
                 <button
@@ -330,14 +351,19 @@ function LoginPage() {
               className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-full bg-[var(--accent)] px-5 text-[13.5px] font-medium text-[var(--accent-fg)] shadow-[0_2px_10px_rgba(15,23,42,0.14)] transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-0.5 hover:opacity-92 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
             >
               {loginMutation.isPending
-                ? "Menyinkronkan..."
-                : "Masuk & Sinkron"}
+                ? "Menghubungkan SSO UI & SCELE..."
+                : "Masuk dengan SSO UI"}
             </button>
+
+            <p className="text-[13px] text-[var(--text-muted)]">
+              Password dipakai sekali untuk verifikasi SSO UI &amp; membuat token
+              SCELE, lalu tidak disimpan.
+            </p>
           </form>
 
           <div className="my-4 flex items-center gap-3">
             <div className="h-px flex-1 bg-[var(--border)]" />
-            <span className="text-[12.5px] text-[var(--text-muted)]">atau</span>
+            <span className="text-[13px] text-[var(--text-muted)]">atau</span>
             <div className="h-px flex-1 bg-[var(--border)]" />
           </div>
 
@@ -345,15 +371,11 @@ function LoginPage() {
             href={api.auth.getSsoLoginUrl("/")}
             className="inline-flex h-11 w-full items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-5 text-[13.5px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
           >
-            Masuk via sso.ui.ac.id (CAS)
+            Lanjutkan di Portal sso.ui.ac.id (CAS)
           </a>
 
-          <p className="mt-2.5 text-[12px] text-[var(--text-muted)]">
-            Login CAS memverifikasi akun UI; aktivasi SCELE 1 kali setelah masuk.
-          </p>
-
-          <p className="mt-2 text-[12px] text-[var(--text-muted)]">
-            Password dikirim sekali ke SCELE dan tidak disimpan.
+          <p className="mt-2.5 text-[13px] text-[var(--text-muted)]">
+            Otomatis menyambung ke SCELE jika akun kamu sudah pernah terhubung.
           </p>
         </section>
       )}

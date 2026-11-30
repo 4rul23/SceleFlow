@@ -6,10 +6,11 @@ import {
   type SsoUser,
 } from "@ddp/shared";
 import { zValidator } from "@hono/zod-validator";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import {
+  authenticateSsoUiCredentials,
   buildServiceUrl,
   buildSsoLoginUrl,
   buildSsoLogoutUrl,
@@ -21,7 +22,7 @@ import {
   validateCasTicket,
 } from "../auth/sso-ui";
 import { resolveUiOrg } from "../auth/ui-org-map";
-import { db } from "../db";
+import { db, ensureAuthSchemaReady } from "../db";
 import { lmsConnections, sessions, users } from "../db/schema";
 import { SceleAuthError, sceleAdapter } from "../lms/scele-adapter";
 import {
@@ -32,6 +33,7 @@ import {
 } from "../lms/sync-service";
 
 const SCELE_CONNECTION_ID = "scele-primary";
+const DEFAULT_SCELE_URL = "https://scele.cs.ui.ac.id";
 
 function appendErrorRedirect(
   appOrigin: string,
@@ -58,58 +60,199 @@ function toSsoUserDto(row: typeof users.$inferSelect): SsoUser {
   };
 }
 
+async function upsertSceleConnection(params: {
+  baseUrl: string;
+  username: string;
+  fullName: string;
+  lmsUserId: number | null;
+  token: string;
+  autoSyncIntervalMinutes: number;
+}) {
+  await db
+    .insert(lmsConnections)
+    .values({
+      id: SCELE_CONNECTION_ID,
+      provider: "moodle",
+      baseUrl: params.baseUrl,
+      username: params.username,
+      fullName: params.fullName,
+      lmsUserId: params.lmsUserId,
+      token: params.token,
+      autoSyncIntervalMinutes: params.autoSyncIntervalMinutes,
+      activeSemesterLabel: null,
+      lastSyncedAt: null,
+      lastError: null,
+      status: "connected",
+    })
+    .onConflictDoUpdate({
+      target: lmsConnections.id,
+      set: {
+        provider: "moodle",
+        baseUrl: params.baseUrl,
+        username: params.username,
+        fullName: params.fullName,
+        lmsUserId: params.lmsUserId,
+        token: params.token,
+        autoSyncIntervalMinutes: params.autoSyncIntervalMinutes,
+        lastError: null,
+        status: "connected",
+      },
+    });
+}
+
+async function findUserByUsernameInsensitive(username: string) {
+  const [user] = await db
+    .select()
+    .from(users)
+    .where(sql`LOWER(${users.username}) = LOWER(${username})`)
+    .limit(1);
+  return user;
+}
+
 export const authRoute = new Hono()
   .post("/login", zValidator("json", sceleLoginSchema), async (c) => {
+    await ensureAuthSchemaReady();
     const body = c.req.valid("json");
-    const { appOrigin } = getSsoConfig();
+    const { appOrigin, callbackUrl } = getSsoConfig();
 
-    let loginResult;
-    try {
-      loginResult = await sceleAdapter.login({
+    const [casSettled, sceleSettled] = await Promise.allSettled([
+      authenticateSsoUiCredentials(
+        body.username,
+        body.password,
+        buildServiceUrl(callbackUrl, "/")
+      ),
+      sceleAdapter.login({
         baseUrl: body.baseUrl,
         username: body.username,
         password: body.password,
-      });
-    } catch (err) {
-      const statusCode = err instanceof SceleAuthError ? 401 : 502;
-      return c.json(
-        {
-          ok: false,
-          code: err instanceof SceleAuthError ? err.code : "SCELE_LOGIN_FAILED",
-          message:
-            err instanceof Error
-              ? err.message
-              : "Gagal masuk dengan akun UI.",
-        },
-        statusCode
-      );
+      }),
+    ]);
+
+    const casResult =
+      casSettled.status === "fulfilled" ? casSettled.value : null;
+    const loginResult =
+      sceleSettled.status === "fulfilled" ? sceleSettled.value : null;
+    const sceleError =
+      sceleSettled.status === "rejected" ? sceleSettled.reason : null;
+
+    if (!loginResult && casResult?.ok !== true) {
+      const isAuthError =
+        sceleError instanceof SceleAuthError || casResult?.ok === false;
+      const statusCode = isAuthError ? 401 : 502;
+      const code =
+        sceleError instanceof SceleAuthError
+          ? sceleError.code
+          : casResult?.ok === false
+            ? casResult.code
+            : "SCELE_LOGIN_FAILED";
+      const message =
+        sceleError instanceof SceleAuthError
+          ? sceleError.message
+          : casResult?.ok === false
+            ? casResult.message
+            : sceleError instanceof Error
+              ? sceleError.message
+              : "Gagal masuk dengan akun UI.";
+
+      return c.json({ ok: false, code, message }, statusCode);
     }
 
     const now = Date.now();
-    const fullName = loginResult.fullName || loginResult.username;
+    const targetUsername =
+      casResult?.ok === true ? casResult.user : loginResult!.username;
+    const existingUser = await findUserByUsernameInsensitive(targetUsername);
 
-    const [savedUser] = await db
-      .insert(users)
-      .values({
-        id: crypto.randomUUID(),
-        username: loginResult.username,
-        fullName,
-        npm: null,
-        kdOrg: null,
-        faculty: "Fakultas Ilmu Komputer",
-        studyProgram: null,
-        role: "mahasiswa",
-        lastLoginAt: now,
-        createdAt: now,
-      })
-      .onConflictDoUpdate({
-        target: users.username,
-        set: {
-          fullName,
-          lastLoginAt: now,
-        },
-      })
-      .returning();
+    const casOrgInfo =
+      casResult?.ok === true ? resolveUiOrg(casResult.kdOrg) : null;
+
+    const fullName =
+      casResult?.ok === true
+        ? casResult.nama ||
+          loginResult?.cleanFullName ||
+          loginResult?.fullName ||
+          existingUser?.fullName ||
+          casResult.user
+        : loginResult!.cleanFullName ||
+          loginResult!.fullName ||
+          existingUser?.fullName ||
+          loginResult!.username;
+
+    const npm =
+      casResult?.ok === true
+        ? (casResult.npm ?? loginResult?.npm ?? existingUser?.npm ?? null)
+        : (loginResult!.npm ?? existingUser?.npm ?? null);
+
+    const kdOrg =
+      casResult?.ok === true
+        ? (casResult.kdOrg ?? existingUser?.kdOrg ?? null)
+        : (existingUser?.kdOrg ?? null);
+
+    const faculty =
+      casResult?.ok === true
+        ? (casResult.faculty ??
+          casOrgInfo?.faculty ??
+          existingUser?.faculty ??
+          null)
+        : (existingUser?.faculty ?? "Fakultas Ilmu Komputer");
+
+    const studyProgram =
+      casResult?.ok === true
+        ? (casResult.studyProgram ??
+          casOrgInfo?.studyProgram ??
+          existingUser?.studyProgram ??
+          null)
+        : (existingUser?.studyProgram ?? null);
+
+    const role =
+      casResult?.ok === true
+        ? casResult.role || existingUser?.role || "mahasiswa"
+        : existingUser?.role || "mahasiswa";
+
+    const sceleToken = loginResult
+      ? loginResult.token
+      : (existingUser?.sceleToken ?? null);
+    const sceleUserId = loginResult
+      ? loginResult.userId
+      : (existingUser?.sceleUserId ?? null);
+    const sceleBaseUrl = loginResult
+      ? loginResult.baseUrl
+      : (existingUser?.sceleBaseUrl ?? null);
+
+    const [savedUser] = existingUser
+      ? await db
+          .update(users)
+          .set({
+            fullName,
+            npm,
+            kdOrg,
+            faculty,
+            studyProgram,
+            role,
+            sceleToken,
+            sceleUserId,
+            sceleBaseUrl,
+            lastLoginAt: now,
+          })
+          .where(eq(users.id, existingUser.id))
+          .returning()
+      : await db
+          .insert(users)
+          .values({
+            id: crypto.randomUUID(),
+            username: targetUsername,
+            fullName,
+            npm,
+            kdOrg,
+            faculty,
+            studyProgram,
+            role,
+            sceleToken,
+            sceleUserId,
+            sceleBaseUrl,
+            lastLoginAt: now,
+            createdAt: now,
+          })
+          .returning();
 
     const sessionToken = crypto.randomBytes(32).toString("hex");
     await db.insert(sessions).values({
@@ -127,44 +270,58 @@ export const authRoute = new Hono()
       secure: appOrigin.startsWith("https://"),
     });
 
-    await db
-      .insert(lmsConnections)
-      .values({
-        id: SCELE_CONNECTION_ID,
-        provider: "moodle",
+    if (loginResult) {
+      await upsertSceleConnection({
         baseUrl: loginResult.baseUrl,
         username: loginResult.username,
         fullName: loginResult.fullName,
         lmsUserId: loginResult.userId,
         token: loginResult.token,
-        autoSyncIntervalMinutes: 30,
-        activeSemesterLabel: null,
-        lastSyncedAt: null,
-        lastError: null,
-        status: "connected",
-      })
-      .onConflictDoUpdate({
-        target: lmsConnections.id,
-        set: {
-          provider: "moodle",
-          baseUrl: loginResult.baseUrl,
-          username: loginResult.username,
-          fullName: loginResult.fullName,
-          lmsUserId: loginResult.userId,
-          token: loginResult.token,
-          autoSyncIntervalMinutes: 30,
-          lastError: null,
-          status: "connected",
-        },
+        autoSyncIntervalMinutes: body.autoSyncIntervalMinutes,
       });
 
-    rescheduleAutoSync(30);
-    const sync = await syncSceleNow();
+      rescheduleAutoSync(body.autoSyncIntervalMinutes);
+      const sync = await syncSceleNow();
+
+      return c.json({
+        ok: true,
+        user: toSsoUserDto(savedUser),
+        sync,
+      });
+    }
+
+    if (savedUser.sceleToken) {
+      await upsertSceleConnection({
+        baseUrl: savedUser.sceleBaseUrl ?? body.baseUrl ?? DEFAULT_SCELE_URL,
+        username: savedUser.username,
+        fullName: savedUser.fullName,
+        lmsUserId: savedUser.sceleUserId,
+        token: savedUser.sceleToken,
+        autoSyncIntervalMinutes: body.autoSyncIntervalMinutes,
+      });
+
+      rescheduleAutoSync(body.autoSyncIntervalMinutes);
+      const sync = await syncSceleNow();
+
+      return c.json({
+        ok: true,
+        user: toSsoUserDto(savedUser),
+        sync,
+      });
+    }
+
+    stopAutoSyncScheduler();
+    await db.delete(lmsConnections);
 
     return c.json({
       ok: true,
       user: toSsoUserDto(savedUser),
-      sync,
+      sync: {
+        ok: false,
+        code: "SCELE_NOT_CONNECTED",
+        message:
+          "Login SSO UI berhasil, namun koneksi SCELE belum aktif. Hubungkan SCELE melalui halaman Integrasi LMS.",
+      },
     });
   })
   .get("/sso/login", (c) => {
@@ -174,6 +331,7 @@ export const authRoute = new Hono()
     return c.redirect(buildSsoLoginUrl(serviceUrl), 302);
   })
   .get("/sso/callback", async (c) => {
+    await ensureAuthSchemaReady();
     const ticket = c.req.query("ticket")?.trim();
     const nextPath = sanitizeNextPath(c.req.query("next"));
     const { appOrigin, callbackUrl } = getSsoConfig();
@@ -206,39 +364,79 @@ export const authRoute = new Hono()
     }
 
     const now = Date.now();
+    const existingUser = await findUserByUsernameInsensitive(validation.user);
     const orgInfo = resolveUiOrg(validation.kdOrg);
-    const fullName = validation.nama || validation.user;
-    const faculty = validation.faculty ?? orgInfo.faculty;
-    const studyProgram = validation.studyProgram ?? orgInfo.studyProgram;
-    const role = validation.role || "mahasiswa";
+    const fullName =
+      validation.nama || existingUser?.fullName || validation.user;
+    const npm = validation.npm ?? existingUser?.npm ?? null;
+    const kdOrg = validation.kdOrg ?? existingUser?.kdOrg ?? null;
+    const faculty =
+      validation.faculty ?? orgInfo.faculty ?? existingUser?.faculty ?? null;
+    const studyProgram =
+      validation.studyProgram ??
+      orgInfo.studyProgram ??
+      existingUser?.studyProgram ??
+      null;
+    const role = validation.role || existingUser?.role || "mahasiswa";
 
-    const [savedUser] = await db
-      .insert(users)
-      .values({
-        id: crypto.randomUUID(),
-        username: validation.user,
-        fullName,
-        npm: validation.npm,
-        kdOrg: validation.kdOrg,
-        faculty,
-        studyProgram,
-        role,
-        lastLoginAt: now,
-        createdAt: now,
-      })
-      .onConflictDoUpdate({
-        target: users.username,
-        set: {
-          fullName,
-          npm: validation.npm,
-          kdOrg: validation.kdOrg,
-          faculty,
-          studyProgram,
-          role,
-          lastLoginAt: now,
-        },
-      })
-      .returning();
+    let [savedUser] = existingUser
+      ? await db
+          .update(users)
+          .set({
+            fullName,
+            npm,
+            kdOrg,
+            faculty,
+            studyProgram,
+            role,
+            lastLoginAt: now,
+          })
+          .where(eq(users.id, existingUser.id))
+          .returning()
+      : await db
+          .insert(users)
+          .values({
+            id: crypto.randomUUID(),
+            username: validation.user,
+            fullName,
+            npm,
+            kdOrg,
+            faculty,
+            studyProgram,
+            role,
+            lastLoginAt: now,
+            createdAt: now,
+          })
+          .returning();
+
+    let sceleToken = savedUser.sceleToken;
+    let sceleUserId = savedUser.sceleUserId;
+    let sceleBaseUrl = savedUser.sceleBaseUrl;
+
+    if (!sceleToken) {
+      const [matchingConn] = await db
+        .select()
+        .from(lmsConnections)
+        .where(
+          sql`LOWER(${lmsConnections.username}) = LOWER(${savedUser.username})`
+        )
+        .limit(1);
+
+      if (matchingConn?.token) {
+        sceleToken = matchingConn.token;
+        sceleUserId = sceleUserId ?? matchingConn.lmsUserId;
+        sceleBaseUrl = sceleBaseUrl ?? matchingConn.baseUrl;
+        [savedUser] = await db
+          .update(users)
+          .set({
+            sceleToken,
+            sceleUserId,
+            sceleBaseUrl,
+          })
+          .where(eq(users.id, savedUser.id))
+          .returning();
+      }
+    }
 
     const sessionToken = crypto.randomBytes(32).toString("hex");
     await db.insert(sessions).values({
@@ -256,11 +454,32 @@ export const authRoute = new Hono()
       secure: appOrigin.startsWith("https://"),
     });
 
-    triggerAutoSyncIfStale(0);
+    if (sceleToken) {
+      await upsertSceleConnection({
+        baseUrl: sceleBaseUrl ?? DEFAULT_SCELE_URL,
+        username: savedUser.username,
+        fullName: savedUser.fullName,
+        lmsUserId: sceleUserId,
+        token: sceleToken,
+        autoSyncIntervalMinutes: 30,
+      });
+      rescheduleAutoSync(30);
+      triggerAutoSyncIfStale(0);
+    } else {
+      const [currentConn] = await db.select().from(lmsConnections).limit(1);
+      if (
+        currentConn &&
+        currentConn.username?.toLowerCase() !== savedUser.username.toLowerCase()
+      ) {
+        stopAutoSyncScheduler();
+        await db.delete(lmsConnections);
+      }
+    }
 
     return c.redirect(new URL(nextPath, appOrigin).toString(), 302);
   })
   .get("/me", async (c) => {
+    await ensureAuthSchemaReady();
     const { casBaseUrl } = getSsoConfig();
     const sessionToken = getCookie(c, SSO_SESSION_COOKIE_NAME);
 
@@ -307,6 +526,7 @@ export const authRoute = new Hono()
     return c.json(payload);
   })
   .post("/logout", async (c) => {
+    await ensureAuthSchemaReady();
     const { appOrigin } = getSsoConfig();
     const sessionToken = getCookie(c, SSO_SESSION_COOKIE_NAME);
 
