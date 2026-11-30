@@ -5,7 +5,7 @@ import {
   type LmsSyncResponse,
 } from "@ddp/shared";
 import { desc, eq } from "drizzle-orm";
-import { db } from "../db";
+import { db, ensureDbSchemaReady } from "../db";
 import { assignments, courses, lmsConnections, users } from "../db/schema";
 import {
   SceleAuthError,
@@ -17,6 +17,7 @@ let inFlightSync: Promise<LmsSyncResponse> | null = null;
 let autoSyncTimer: ReturnType<typeof setInterval> | null = null;
 
 async function runSceleSync(): Promise<LmsSyncResponse> {
+  await ensureDbSchemaReady();
   const [connection] = await db
     .select()
     .from(lmsConnections)
@@ -251,6 +252,7 @@ export function rescheduleAutoSync(minutes: number): void {
 }
 
 export async function startAutoSyncScheduler(): Promise<void> {
+  await ensureDbSchemaReady();
   const [connection] = await db
     .select()
     .from(lmsConnections)
@@ -273,6 +275,7 @@ export function triggerAutoSyncIfStale(staleMs = 5 * 60 * 1000): void {
   }
 
   void (async () => {
+    await ensureDbSchemaReady();
     const [connection] = await db
       .select()
       .from(lmsConnections)

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
+import { ensureDbSchemaReady } from "./db";
 import { assignmentsRoute } from "./routes/assignments";
 import { authRoute } from "./routes/auth";
 import { coursesRoute } from "./routes/courses";
@@ -16,6 +17,10 @@ app.use(
     credentials: true,
   })
 );
+app.use("/api/*", async (_c, next) => {
+  await ensureDbSchemaReady();
+  await next();
+});
 
 app.get("/api/health", (c) => {
   return c.json({
@@ -35,9 +40,24 @@ app.notFound((c) => {
 });
 
 app.onError((err, c) => {
-  console.error(err);
+  const cause = (err as { cause?: unknown }).cause;
+  console.error("Unhandled API error:", err);
+  if (cause !== undefined) {
+    console.error("Error cause:", cause);
+  }
+
+  const causeMessage =
+    cause instanceof Error
+      ? cause.message
+      : typeof cause === "string"
+        ? cause
+        : undefined;
+
   return c.json(
-    { error: err.message || "Terjadi kesalahan pada server" },
+    {
+      error: err.message || "Terjadi kesalahan pada server",
+      ...(causeMessage ? { detail: causeMessage } : {}),
+    },
     500
   );
 });

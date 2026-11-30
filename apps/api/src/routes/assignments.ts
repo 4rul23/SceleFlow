@@ -7,12 +7,13 @@ import {
 import { zValidator } from "@hono/zod-validator";
 import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
-import { db } from "../db";
+import { db, ensureDbSchemaReady } from "../db";
 import { assignments, courses } from "../db/schema";
 import { triggerAutoSyncIfStale } from "../lms/sync-service";
 
 export const assignmentsRoute = new Hono()
   .get("/", async (c) => {
+    await ensureDbSchemaReady();
     triggerAutoSyncIfStale();
     const rawStatus = c.req.query("status");
     const parsedStatus = rawStatus
@@ -26,7 +27,8 @@ export const assignmentsRoute = new Hono()
     const notExcludedCondition = or(
       isNull(assignments.courseId),
       isNull(courses.id),
-      eq(courses.isExcluded, false)
+      eq(courses.isExcluded, false),
+      isNull(courses.isExcluded)
     );
     const whereClause = parsedStatus
       ? and(eq(assignments.status, parsedStatus.data), notExcludedCondition)
@@ -46,6 +48,7 @@ export const assignmentsRoute = new Hono()
     return c.json({ assignments: rows.map((row) => row.assignment) });
   })
   .post("/", zValidator("json", createAssignmentSchema), async (c) => {
+    await ensureDbSchemaReady();
     const body = c.req.valid("json");
 
     if (body.courseId) {
@@ -79,6 +82,7 @@ export const assignmentsRoute = new Hono()
     return c.json({ assignment: created }, 201);
   })
   .patch("/:id", zValidator("json", updateAssignmentSchema), async (c) => {
+    await ensureDbSchemaReady();
     const id = c.req.param("id");
     const body = c.req.valid("json");
 
@@ -121,6 +125,7 @@ export const assignmentsRoute = new Hono()
     return c.json({ assignment: updated });
   })
   .delete("/:id", async (c) => {
+    await ensureDbSchemaReady();
     const id = c.req.param("id");
     const [deleted] = await db
       .delete(assignments)

@@ -14,7 +14,7 @@ import {
 import { zValidator } from "@hono/zod-validator";
 import { asc, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { db } from "../db";
+import { db, ensureDbSchemaReady } from "../db";
 import { courses, lmsConnections } from "../db/schema";
 import { triggerAutoSyncIfStale } from "../lms/sync-service";
 
@@ -67,6 +67,7 @@ function toCourseDto(row: typeof courses.$inferSelect): Course {
 
 export const coursesRoute = new Hono()
   .get("/", async (c) => {
+    await ensureDbSchemaReady();
     triggerAutoSyncIfStale();
     const rawScope = c.req.query("scope");
     if (rawScope && rawScope !== "current" && rawScope !== "all") {
@@ -112,6 +113,7 @@ export const coursesRoute = new Hono()
     });
   })
   .post("/", zValidator("json", createCourseSchema), async (c) => {
+    await ensureDbSchemaReady();
     const body = c.req.valid("json");
     const hasExplicitGrade =
       body.numericScore !== null || body.letterGrade !== null;
@@ -158,6 +160,7 @@ export const coursesRoute = new Hono()
     return c.json({ course: toCourseDto(created) }, 201);
   })
   .patch("/:id", zValidator("json", updateCourseSchema), async (c) => {
+    await ensureDbSchemaReady();
     const id = c.req.param("id");
     const body = c.req.valid("json");
 
@@ -231,6 +234,7 @@ export const coursesRoute = new Hono()
     return c.json({ course: toCourseDto(updated) });
   })
   .delete("/:id", async (c) => {
+    await ensureDbSchemaReady();
     const id = c.req.param("id");
     const [deleted] = await db
       .delete(courses)
