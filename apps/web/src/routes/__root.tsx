@@ -222,6 +222,57 @@ export const Route = createRootRoute({
   component: RootLayout,
 });
 
+const DATE_FORMATTER = new Intl.DateTimeFormat("id-ID", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
+function LiveDateTime() {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const dateStr = DATE_FORMATTER.format(now);
+  const timeStr = now.toLocaleTimeString("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+
+  return (
+    <div
+      aria-label="Tanggal dan waktu saat ini"
+      className="hidden items-center gap-2 rounded-full bg-[var(--surface)] px-3.5 h-[42px] shadow-[0_1px_2px_rgba(17,18,22,0.04)] sm:inline-flex"
+    >
+      <svg
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+      >
+        <circle cx="10" cy="10" r="7.5" />
+        <path d="M10 6v4l2.5 1.5" />
+      </svg>
+      <span className="text-[13px] font-medium text-[var(--text-muted)] whitespace-nowrap">
+        {dateStr}
+      </span>
+      <span className="tabular-nums text-[13px] font-semibold text-[var(--text)] whitespace-nowrap">
+        {timeStr}
+      </span>
+    </div>
+  );
+}
+
 function mapSsoErrorMessage(code: string): string {
   if (code === "missing_ticket") {
     return "Login SSO UI dibatalkan atau tiket CAS tidak ditemukan.";
@@ -663,6 +714,8 @@ function RootLayout() {
                   ) : null}
                 </AnimatePresence>
               </div>
+
+              <LiveDateTime />
 
               <div ref={notifWrapRef} className="relative">
                 <button
