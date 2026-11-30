@@ -23,6 +23,24 @@ export const Route = createFileRoute("/assignments")({
 type DataMode = "preview" | "local";
 type LocalTaskFilter = "all" | AssignmentStatus;
 type DemoTaskFilter = "all" | DemoAssignmentGradingState;
+type AssignmentSortOrder = "oldest" | "newest";
+
+const SORT_OPTIONS: ReadonlyArray<{
+  key: AssignmentSortOrder;
+  label: string;
+  title: string;
+}> = [
+  {
+    key: "oldest",
+    label: "Terlama",
+    title: "Urutkan dari paling lama ke terbaru",
+  },
+  {
+    key: "newest",
+    label: "Terbaru",
+    title: "Urutkan dari terbaru ke paling lama",
+  },
+];
 
 const LOCAL_FILTER_TABS: ReadonlyArray<{
   key: LocalTaskFilter;
@@ -111,6 +129,50 @@ function CloseIcon() {
   );
 }
 
+function SortIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M5 3.25v9.5M5 12.75 2.75 10.5M5 12.75 7.25 10.5" />
+      <path d="M11 12.75v-9.5M11 3.25 8.75 5.5M11 3.25 13.25 5.5" />
+    </svg>
+  );
+}
+
+function parseDueTimestamp(dueAt: string | null): number | null {
+  if (!dueAt) return null;
+  const parsed = Date.parse(dueAt);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function compareAssignmentsByDate(
+  a: Pick<Assignment, "dueAt" | "updatedAt">,
+  b: Pick<Assignment, "dueAt" | "updatedAt">,
+  sortOrder: AssignmentSortOrder
+): number {
+  const aDue = parseDueTimestamp(a.dueAt);
+  const bDue = parseDueTimestamp(b.dueAt);
+
+  if (aDue !== null && bDue !== null && aDue !== bDue) {
+    return sortOrder === "oldest" ? aDue - bDue : bDue - aDue;
+  }
+  if (aDue !== null && bDue === null) return -1;
+  if (aDue === null && bDue !== null) return 1;
+
+  return sortOrder === "oldest"
+    ? a.updatedAt - b.updatedAt
+    : b.updatedAt - a.updatedAt;
+}
+
 function formatDueDate(dueAt: string | null): string {
   if (!dueAt) return "Belum ditentukan";
   const parsed = new Date(dueAt);
@@ -147,6 +209,7 @@ function AssignmentsPage() {
   const [modeOverride, setModeOverride] = useState<DataMode | null>(null);
   const [localFilter, setLocalFilter] = useState<LocalTaskFilter>("all");
   const [demoFilter, setDemoFilter] = useState<DemoTaskFilter>("all");
+  const [sortOrder, setSortOrder] = useState<AssignmentSortOrder>("oldest");
   const [searchQuery, setSearchQuery] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
 
@@ -276,6 +339,7 @@ function AssignmentsPage() {
     setDemoAssignments(createDemoSemester1Assignments());
     setDemoModified(false);
     setDemoFilter("all");
+    setSortOrder("oldest");
     setSearchQuery("");
   }
 
@@ -444,7 +508,7 @@ function AssignmentsPage() {
 
   const filteredAssignments = useMemo(() => {
     const normalizedSearch = searchQuery.trim().toLowerCase();
-    return allAssignments.filter((task) => {
+    const filtered = allAssignments.filter((task) => {
       if (isPreview) {
         if (
           demoFilter !== "all" &&
@@ -465,7 +529,18 @@ function AssignmentsPage() {
           task.category.toLowerCase().includes(normalizedSearch))
       );
     });
-  }, [allAssignments, demoFilter, isPreview, localFilter, searchQuery]);
+
+    return [...filtered].sort((a, b) =>
+      compareAssignmentsByDate(a, b, sortOrder)
+    );
+  }, [
+    allAssignments,
+    demoFilter,
+    isPreview,
+    localFilter,
+    searchQuery,
+    sortOrder,
+  ]);
 
   const activeFilter = isPreview ? demoFilter : localFilter;
   const hasActiveFilters =
@@ -984,6 +1059,51 @@ function AssignmentsPage() {
                         </button>
                       );
                     })}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Urutkan tugas berdasarkan waktu"
+                className="relative inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-flex items-center pl-2.5 pr-1 text-[var(--text-muted)]"
+                >
+                  <SortIcon />
+                </span>
+                {SORT_OPTIONS.map((option) => {
+                  const isActive = sortOrder === option.key;
+                  return (
+                    <button
+                      key={option.key}
+                      type="button"
+                      aria-pressed={isActive}
+                      title={option.title}
+                      onClick={() => setSortOrder(option.key)}
+                      className={cn(
+                        "relative z-10 h-8 cursor-pointer rounded-full px-3 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none",
+                        isActive
+                          ? "font-semibold text-[var(--text)]"
+                          : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                      )}
+                    >
+                      {isActive ? (
+                        <motion.span
+                          layoutId="tasks-sort-pill"
+                          transition={
+                            shouldReduceMotion
+                              ? { duration: 0 }
+                              : { type: "spring", stiffness: 440, damping: 34 }
+                          }
+                          aria-hidden="true"
+                          className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
+                        />
+                      ) : null}
+                      {option.label}
+                    </button>
+                  );
+                })}
               </div>
 
               {isPreview && (demoModified || hasActiveFilters) ? (
