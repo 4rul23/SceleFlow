@@ -24,6 +24,15 @@ export const rubricGradeModeSchema = z.enum([
 
 export type RubricGradeMode = z.infer<typeof rubricGradeModeSchema>;
 
+export const courseRubricSubItemSchema = z.object({
+  id: z.string(),
+  name: z.string().trim().min(1).max(120),
+  score: z.union([z.null(), z.coerce.number().min(0).max(100)]).default(null),
+  lmsGradeItemId: z.string().nullable().optional().default(null),
+});
+
+export type CourseRubricSubItem = z.infer<typeof courseRubricSubItemSchema>;
+
 export const courseRubricComponentSchema = z.object({
   id: z.string(),
   name: z.string().trim().min(1).max(120),
@@ -31,6 +40,7 @@ export const courseRubricComponentSchema = z.object({
   weight: z.number().min(0).max(100),
   frequencyNote: z.string().trim().max(60).default(""),
   score: z.union([z.null(), z.coerce.number().min(0).max(100)]).default(null),
+  items: z.array(courseRubricSubItemSchema).max(30).optional().default([]),
 });
 
 export type CourseRubricComponent = z.infer<typeof courseRubricComponentSchema>;
@@ -68,6 +78,7 @@ export const RUBRIC_PRESETS = {
         weight: 10,
         frequencyNote: "10x",
         score: null,
+        items: [],
       },
       {
         id: "ddp1-kuis",
@@ -76,6 +87,7 @@ export const RUBRIC_PRESETS = {
         weight: 10,
         frequencyNote: "Kebijakan kelas",
         score: null,
+        items: [],
       },
       {
         id: "ddp1-tp",
@@ -84,6 +96,7 @@ export const RUBRIC_PRESETS = {
         weight: 15,
         frequencyNote: "1x · Kelompok",
         score: null,
+        items: [],
       },
       {
         id: "ddp1-uts",
@@ -92,6 +105,7 @@ export const RUBRIC_PRESETS = {
         weight: 30,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
       {
         id: "ddp1-uas",
@@ -100,6 +114,7 @@ export const RUBRIC_PRESETS = {
         weight: 40,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
     ],
   },
@@ -115,6 +130,7 @@ export const RUBRIC_PRESETS = {
         weight: 20,
         frequencyNote: "10x",
         score: null,
+        items: [],
       },
       {
         id: "matdis1-inclass",
@@ -123,6 +139,7 @@ export const RUBRIC_PRESETS = {
         weight: 10,
         frequencyNote: "12x",
         score: null,
+        items: [],
       },
       {
         id: "matdis1-refleksi",
@@ -131,6 +148,7 @@ export const RUBRIC_PRESETS = {
         weight: 5,
         frequencyNote: "Mingguan",
         score: null,
+        items: [],
       },
       {
         id: "matdis1-tugas",
@@ -139,6 +157,7 @@ export const RUBRIC_PRESETS = {
         weight: 15,
         frequencyNote: "4x",
         score: null,
+        items: [],
       },
       {
         id: "matdis1-uts",
@@ -147,6 +166,7 @@ export const RUBRIC_PRESETS = {
         weight: 25,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
       {
         id: "matdis1-uas",
@@ -155,6 +175,7 @@ export const RUBRIC_PRESETS = {
         weight: 25,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
     ],
   },
@@ -170,6 +191,7 @@ export const RUBRIC_PRESETS = {
         weight: 15,
         frequencyNote: "4x",
         score: null,
+        items: [],
       },
       {
         id: "kalkulus1-tugas-kel",
@@ -178,6 +200,7 @@ export const RUBRIC_PRESETS = {
         weight: 10,
         frequencyNote: "2x",
         score: null,
+        items: [],
       },
       {
         id: "kalkulus1-kuis",
@@ -186,6 +209,7 @@ export const RUBRIC_PRESETS = {
         weight: 15,
         frequencyNote: "Kebijakan kelas",
         score: null,
+        items: [],
       },
       {
         id: "kalkulus1-uts",
@@ -194,6 +218,7 @@ export const RUBRIC_PRESETS = {
         weight: 30,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
       {
         id: "kalkulus1-uas",
@@ -202,6 +227,7 @@ export const RUBRIC_PRESETS = {
         weight: 30,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
     ],
   },
@@ -217,38 +243,52 @@ export const RUBRIC_PRESETS = {
         weight: 15,
         frequencyNote: "8x",
         score: null,
+        items: [],
       },
       {
         id: "psd-tugas",
         name: "Tugas Mandiri",
         category: "tugas",
-        weight: 15,
+        weight: 10,
         frequencyNote: "8x",
         score: null,
+        items: [],
+      },
+      {
+        id: "psd-kuis",
+        name: "Kuis",
+        category: "kuis",
+        weight: 10,
+        frequencyNote: "7x",
+        score: null,
+        items: [],
       },
       {
         id: "psd-proyek",
         name: "Proyek Akhir Kelompok",
         category: "kelompok",
-        weight: 10,
+        weight: 15,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
       {
         id: "psd-uts",
         name: "UTS",
         category: "uts",
-        weight: 30,
+        weight: 25,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
       {
         id: "psd-uas",
         name: "UAS",
         category: "uas",
-        weight: 30,
+        weight: 25,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
     ],
   },
@@ -264,6 +304,7 @@ export const RUBRIC_PRESETS = {
         weight: 35,
         frequencyNote: "Kelompok",
         score: null,
+        items: [],
       },
       {
         id: "mpkt-esai",
@@ -272,6 +313,7 @@ export const RUBRIC_PRESETS = {
         weight: 25,
         frequencyNote: "Individu",
         score: null,
+        items: [],
       },
       {
         id: "mpkt-partisipasi",
@@ -280,6 +322,7 @@ export const RUBRIC_PRESETS = {
         weight: 15,
         frequencyNote: "Mingguan",
         score: null,
+        items: [],
       },
       {
         id: "mpkt-evaluasi",
@@ -288,6 +331,7 @@ export const RUBRIC_PRESETS = {
         weight: 25,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
     ],
   },
@@ -303,6 +347,7 @@ export const RUBRIC_PRESETS = {
         weight: 30,
         frequencyNote: "Berkala",
         score: null,
+        items: [],
       },
       {
         id: "bing-presentasi",
@@ -311,6 +356,7 @@ export const RUBRIC_PRESETS = {
         weight: 20,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
       {
         id: "bing-uts",
@@ -319,6 +365,7 @@ export const RUBRIC_PRESETS = {
         weight: 25,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
       {
         id: "bing-uas",
@@ -327,6 +374,7 @@ export const RUBRIC_PRESETS = {
         weight: 25,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
     ],
   },
@@ -342,6 +390,7 @@ export const RUBRIC_PRESETS = {
         weight: 40,
         frequencyNote: "Berkala",
         score: null,
+        items: [],
       },
       {
         id: "exam-task-uts",
@@ -350,6 +399,7 @@ export const RUBRIC_PRESETS = {
         weight: 30,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
       {
         id: "exam-task-uas",
@@ -358,6 +408,7 @@ export const RUBRIC_PRESETS = {
         weight: 30,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
     ],
   },
@@ -373,6 +424,7 @@ export const RUBRIC_PRESETS = {
         weight: 25,
         frequencyNote: "Berkala",
         score: null,
+        items: [],
       },
       {
         id: "project-lab-proyek",
@@ -381,6 +433,7 @@ export const RUBRIC_PRESETS = {
         weight: 35,
         frequencyNote: "Kelompok",
         score: null,
+        items: [],
       },
       {
         id: "project-lab-uts",
@@ -389,6 +442,7 @@ export const RUBRIC_PRESETS = {
         weight: 20,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
       {
         id: "project-lab-uas",
@@ -397,10 +451,11 @@ export const RUBRIC_PRESETS = {
         weight: 20,
         frequencyNote: "1x",
         score: null,
+        items: [],
       },
     ],
   },
-} as const satisfies Record<string, CourseRubric>;
+} satisfies Record<string, CourseRubric>;
 
 export type RubricPresetKey = keyof typeof RUBRIC_PRESETS;
 
@@ -415,12 +470,15 @@ export const RUBRIC_PRESET_LABELS: Record<RubricPresetKey, string> = {
   "project-lab": "Proyek & Praktikum",
 };
 
-function cloneRubric(rubric: CourseRubric): CourseRubric {
+export function cloneRubric(rubric: CourseRubric): CourseRubric {
   return {
     templateKey: rubric.templateKey,
     maxScoreCap: rubric.maxScoreCap,
     gradeMode: rubric.gradeMode,
-    components: rubric.components.map((component) => ({ ...component })),
+    components: rubric.components.map((component) => ({
+      ...component,
+      items: (component.items ?? []).map((item) => ({ ...item })),
+    })),
   };
 }
 
@@ -500,15 +558,424 @@ export function getDefaultCourseRubric(
   return cloneRubric(RUBRIC_PRESETS["exam-task"]);
 }
 
+export function parsePlannedItemCount(frequencyNote: string): number | null {
+  const match = /(\d+)\s*x\b/i.exec(frequencyNote);
+  if (!match || !match[1]) {
+    return null;
+  }
+  const parsed = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(parsed) || parsed < 2 || parsed > 30) {
+    return null;
+  }
+  return parsed;
+}
+
+function deriveSubItemPrefix(
+  component: Pick<CourseRubricComponent, "name" | "category">
+): string {
+  const name = component.name.trim();
+  if (/pre[- ]?class/i.test(name)) {
+    return "Pre-Class Quiz";
+  }
+  if (component.category === "kuis" || /kuis|quiz/i.test(name)) {
+    return "Kuis";
+  }
+  if (component.category === "praktikum" || /lab|praktikum/i.test(name)) {
+    return "Lab";
+  }
+  if (/individu/i.test(name)) {
+    return "Tugas Individu";
+  }
+  if (/mandiri/i.test(name)) {
+    return "Tugas Mandiri";
+  }
+  if (component.category === "kelompok") {
+    return "Tugas Kelompok";
+  }
+  if (/refleksi/i.test(name)) {
+    return "Refleksi";
+  }
+  if (component.category === "tugas") {
+    return "Tugas";
+  }
+
+  const stripped = name
+    .replace(/\s*\([^)]*\)\s*/g, " ")
+    .replace(/[-–:/]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 100);
+  return stripped || "Item";
+}
+
+export function generateDefaultSubItems(
+  component: Pick<
+    CourseRubricComponent,
+    "id" | "name" | "category" | "frequencyNote"
+  >,
+  count?: number
+): CourseRubricSubItem[] {
+  const rawCount =
+    count ?? parsePlannedItemCount(component.frequencyNote) ?? 5;
+  const n = Math.max(
+    1,
+    Math.min(30, Number.isFinite(rawCount) ? Math.trunc(rawCount) : 5)
+  );
+  const prefix = deriveSubItemPrefix(component);
+
+  const items: CourseRubricSubItem[] = [];
+  for (let i = 1; i <= n; i += 1) {
+    items.push({
+      id: `${component.id}-item-${i}`,
+      name: `${prefix} ${i}`,
+      score: null,
+      lmsGradeItemId: null,
+    });
+  }
+  return items;
+}
+
+const NON_ASSESSMENT_LMS_MODULES = new Set([
+  "hvp",
+  "scorm",
+  "lesson",
+  "page",
+  "url",
+  "forum",
+  "resource",
+]);
+
+function isUngradedLmsItem(item: LmsGradeItem): boolean {
+  return item.score === null && item.percentage === null;
+}
+
+function normalizeGradeItemStem(name: string): string {
+  const trimmed = name.replace(/\s+/g, " ").trim().toLowerCase();
+  const examPartMatch = /^(uts|uas)\s+bag\.?\s*([ab])\b/i.exec(trimmed);
+  if (examPartMatch) {
+    return `${examPartMatch[1]} bag ${examPartMatch[2]}`;
+  }
+  return trimmed
+    .replace(
+      /\s*[-\u2013\u2014]\s*(?:senin|selasa|rabu|kamis|jumat|sabtu|minggu)\b.*$/i,
+      ""
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function filterMeaningfulLmsGradeItems(
+  lmsGradeItems: ReadonlyArray<LmsGradeItem>
+): LmsGradeItem[] {
+  const filtered = lmsGradeItems.filter((item) => {
+    const ungraded = isUngradedLmsItem(item);
+    if (!ungraded) {
+      return true;
+    }
+
+    const mod = (item.itemModule ?? "").trim().toLowerCase();
+    if (NON_ASSESSMENT_LMS_MODULES.has(mod)) {
+      return false;
+    }
+
+    const name = item.name;
+    if (
+      /\b(latihan|pemanasan|belajar\s+mandiri|tito\s+harland|kelas\s+[a-h]\b)/i.test(
+        name
+      ) ||
+      /\[kelas\s+[a-h]\]/i.test(name) ||
+      /lab\s*0?9\s*-\s*tito/i.test(name) ||
+      /from\s+slide/i.test(name) ||
+      /^quiz\s+[12]\s*:\s*.*feb\s+2026/i.test(name)
+    ) {
+      return false;
+    }
+
+    return true;
+  });
+
+  const gradedStems = new Set<string>();
+  for (const item of filtered) {
+    if (item.score !== null) {
+      gradedStems.add(normalizeGradeItemStem(item.name));
+    }
+  }
+
+  return filtered.filter((item) => {
+    if (item.score !== null) {
+      return true;
+    }
+    const stem = normalizeGradeItemStem(item.name);
+    return !gradedStems.has(stem);
+  });
+}
+
+function findBestMatchingComponent(
+  components: ReadonlyArray<CourseRubricComponent>,
+  item: LmsGradeItem
+): CourseRubricComponent | undefined {
+  const name = item.name;
+  const mod = (item.itemModule ?? "").trim().toLowerCase();
+
+  if (/\buts\b|ujian\s+tengah/i.test(name)) {
+    return (
+      components.find((c) => c.category === "uts") ??
+      components.find((c) => /\buts\b|ujian\s+tengah/i.test(c.name))
+    );
+  }
+
+  if (/\buas\b|ujian\s+akhir/i.test(name)) {
+    return (
+      components.find((c) => c.category === "uas") ??
+      components.find((c) => /\buas\b|ujian\s+akhir/i.test(c.name))
+    );
+  }
+
+  if (/\blab\d*\b|praktikum/i.test(name)) {
+    return (
+      components.find((c) => c.category === "praktikum") ??
+      components.find((c) => /\blab\d*\b|praktikum/i.test(c.name))
+    );
+  }
+
+  if (/\b(?:quiz|kuis)\d*\b/i.test(name)) {
+    if (/pre[- ]?class|preclass/i.test(name)) {
+      const preClass = components.find((c) =>
+        /pre[- ]?class|preclass/i.test(c.name)
+      );
+      if (preClass) return preClass;
+    } else if (/post[- ]?class|in[- ]?class|partisipasi/i.test(name)) {
+      const inPost = components.find((c) =>
+        /in\/?post|partisipasi/i.test(c.name)
+      );
+      if (inPost) return inPost;
+    }
+
+    return (
+      components.find((c) => c.category === "kuis") ??
+      components.find((c) => /kuis|quiz/i.test(c.name))
+    );
+  }
+
+  if (/kelompok|proyek/i.test(name)) {
+    return (
+      components.find((c) => c.category === "kelompok") ??
+      components.find((c) => /kelompok|proyek/i.test(c.name))
+    );
+  }
+
+  if (/refleksi/i.test(name)) {
+    return components.find((c) => /refleksi/i.test(c.name));
+  }
+
+  if (/tugas|\btm\s*\d+|\bpr\b|esai/i.test(name) || mod === "assign") {
+    if (/individu/i.test(name)) {
+      const ind =
+        components.find(
+          (c) => c.category === "tugas" && /individu/i.test(c.name)
+        ) ?? components.find((c) => /individu/i.test(c.name));
+      if (ind) return ind;
+    }
+    return (
+      components.find(
+        (c) => c.category === "tugas" && /individu/i.test(c.name)
+      ) ?? components.find((c) => c.category === "tugas")
+    );
+  }
+
+  return undefined;
+}
+
+export function matchLmsGradeItemsToComponents(
+  components: ReadonlyArray<CourseRubricComponent>,
+  lmsGradeItems: ReadonlyArray<LmsGradeItem>
+): Record<string, LmsGradeItem[]> {
+  const matched: Record<string, LmsGradeItem[]> = {};
+  for (const component of components) {
+    matched[component.id] = [];
+  }
+
+  const meaningful = filterMeaningfulLmsGradeItems(lmsGradeItems);
+  for (const item of meaningful) {
+    const target = findBestMatchingComponent(components, item);
+    if (target) {
+      matched[target.id].push(item);
+    }
+  }
+
+  return matched;
+}
+
+function extractLmsPct(item: LmsGradeItem): number | null {
+  if (item.percentage !== null && Number.isFinite(item.percentage)) {
+    return Number(Math.max(0, Math.min(100, item.percentage)).toFixed(2));
+  }
+  if (
+    item.score !== null &&
+    Number.isFinite(item.score) &&
+    item.maxScore !== null &&
+    Number.isFinite(item.maxScore) &&
+    item.maxScore > 0
+  ) {
+    return Number(
+      Math.max(0, Math.min(100, (item.score / item.maxScore) * 100)).toFixed(2)
+    );
+  }
+  return null;
+}
+
+export function hydrateRubricWithLmsItems(
+  rubric: CourseRubric,
+  lmsGradeItems: ReadonlyArray<LmsGradeItem>
+): CourseRubric {
+  const cloned = cloneRubric(rubric);
+  const matchedMap = matchLmsGradeItemsToComponents(
+    cloned.components,
+    lmsGradeItems
+  );
+
+  return {
+    ...cloned,
+    components: cloned.components.map((component) => {
+      const planned = parsePlannedItemCount(component.frequencyNote);
+      const matched = matchedMap[component.id] ?? [];
+
+      if (matched.length >= 2 || (planned !== null && planned >= 2)) {
+        const subItems: CourseRubricSubItem[] = matched
+          .slice(0, 30)
+          .map((item) => ({
+            id: `lms-${item.id}`,
+            name: item.name.trim().slice(0, 120) || "Item",
+            score: extractLmsPct(item),
+            lmsGradeItemId: item.id,
+          }));
+
+        if (planned !== null && subItems.length < planned) {
+          const targetCount = Math.min(30, planned);
+          const prefix = deriveSubItemPrefix(component);
+          for (let idx = subItems.length + 1; idx <= targetCount; idx += 1) {
+            subItems.push({
+              id: `${component.id}-item-${idx}`,
+              name: `${prefix} ${idx}`,
+              score: null,
+              lmsGradeItemId: null,
+            });
+          }
+        }
+
+        const clampedSubItems = subItems.slice(0, 30);
+        const graded = clampedSubItems.filter((s) => s.score !== null);
+        const avg =
+          graded.length > 0
+            ? Number(
+                (
+                  graded.reduce((acc, s) => acc + s.score!, 0) / graded.length
+                ).toFixed(2)
+              )
+            : null;
+
+        return {
+          ...component,
+          items: clampedSubItems,
+          score: avg,
+        };
+      }
+
+      if (matched.length === 1) {
+        return {
+          ...component,
+          items: [],
+          score: extractLmsPct(matched[0]),
+        };
+      }
+
+      return {
+        ...component,
+        items: (component.items ?? []).map((s) => ({ ...s })),
+      };
+    }),
+  };
+}
+
 export function resolveEffectiveRubric(course: {
   name: string;
   code: string;
   rubric?: CourseRubric | null;
+  lmsGradeItems?: ReadonlyArray<LmsGradeItem>;
 }): CourseRubric {
   if (course.rubric) {
     return cloneRubric(course.rubric);
   }
-  return getDefaultCourseRubric(course.name, course.code);
+  return hydrateRubricWithLmsItems(
+    getDefaultCourseRubric(course.name, course.code),
+    course.lmsGradeItems ?? []
+  );
+}
+
+export interface RubricComponentEvaluation {
+  hasSubItems: boolean;
+  totalCount: number;
+  gradedCount: number;
+  averageScore: number | null;
+  gradedWeight: number;
+  contribution: number | null;
+}
+
+export function getComponentEffectiveEvaluation(
+  component: CourseRubricComponent
+): RubricComponentEvaluation {
+  const weight = Number.isFinite(component.weight)
+    ? Math.max(0, component.weight)
+    : 0;
+  const subItems = component.items ?? [];
+
+  if (subItems.length > 0) {
+    const totalCount = subItems.length;
+    const gradedItems = subItems.filter(
+      (i) => i.score !== null && Number.isFinite(i.score)
+    );
+    const gradedCount = gradedItems.length;
+    const sum = gradedItems.reduce(
+      (acc, i) => acc + Math.max(0, Math.min(100, i.score!)),
+      0
+    );
+    const averageScore =
+      gradedCount > 0 ? Number((sum / gradedCount).toFixed(2)) : null;
+    const gradedWeight =
+      gradedCount > 0
+        ? Number((weight * (gradedCount / totalCount)).toFixed(4))
+        : 0;
+    const contribution =
+      gradedCount > 0
+        ? Number(((sum / totalCount) * (weight / 100)).toFixed(2))
+        : null;
+
+    return {
+      hasSubItems: true,
+      totalCount,
+      gradedCount,
+      averageScore,
+      gradedWeight,
+      contribution,
+    };
+  }
+
+  const hasScore = component.score !== null && Number.isFinite(component.score);
+  const clampedScore = hasScore
+    ? Math.max(0, Math.min(100, component.score!))
+    : null;
+
+  return {
+    hasSubItems: false,
+    totalCount: 0,
+    gradedCount: hasScore ? 1 : 0,
+    averageScore: clampedScore,
+    gradedWeight: hasScore ? weight : 0,
+    contribution:
+      clampedScore !== null
+        ? Number(((clampedScore * weight) / 100).toFixed(2))
+        : null,
+  };
 }
 
 export type TargetRequirementStatus =
@@ -564,10 +1031,23 @@ export function evaluateCourseRubric(
       : 0;
     totalWeight += weight;
 
-    if (component.score !== null && Number.isFinite(component.score)) {
-      const clampedScore = Math.max(0, Math.min(100, component.score));
-      gradedWeight += weight;
-      rawAccumulated += (clampedScore * weight) / 100;
+    const compEval = getComponentEffectiveEvaluation(component);
+    if (compEval.hasSubItems) {
+      if (compEval.gradedCount > 0) {
+        const subItems = component.items ?? [];
+        const sum = subItems.reduce(
+          (acc, item) =>
+            item.score !== null && Number.isFinite(item.score)
+              ? acc + Math.max(0, Math.min(100, item.score))
+              : acc,
+          0
+        );
+        gradedWeight += compEval.gradedWeight;
+        rawAccumulated += (sum / compEval.totalCount) * (weight / 100);
+      }
+    } else if (compEval.averageScore !== null) {
+      gradedWeight += compEval.gradedWeight;
+      rawAccumulated += (compEval.averageScore * weight) / 100;
     }
   }
 
