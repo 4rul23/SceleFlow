@@ -1,0 +1,1086 @@
+"""Comprehensive backend test suite for SceleFlow Python/FastAPI API."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from app.db import (
+    db_session,
+    ensure_db_schema_ready,
+    reset_schema_cache,
+    resolve_database_path,
+)
+from app.main import app
+from app.schemas import (
+    Course,
+    CreateAssignmentInput,
+    CreateCourseInput,
+    LmsSettingsInput,
+    SceleLoginInput,
+    SceleTokenInput,
+    UpdateAssignmentInput,
+    UpdateCourseInput,
+)
+from app.services import scele_adapter as scele_mod
+from app.services import sso_ui as sso_mod
+from app.services.gpa import (
+    GRADE_SCALE,
+    LETTER_GRADES,
+    calculate_gpa,
+    letter_to_grade_point,
+    predict_required_gpa,
+    resolve_course_grade,
+    score_to_letter,
+)
+from app.services.rubric import (
+    RUBRIC_PRESETS,
+    evaluate_course_rubric,
+    get_component_effective_evaluation,
+    get_default_course_rubric,
+    hydrate_rubric_with_lms_items,
+    infer_default_fasilkom_credits,
+    resolve_effective_rubric,
+    validate_course_rubric,
+    validate_lms_grade_items,
+)
+from app.services.scele_adapter import (
+    SceleAdapter,
+    SceleAuthError,
+    clean_assignment_title,
+    clean_course_name,
+    detect_current_semester,
+    extract_course_code,
+    flatten_moodle_params,
+    is_pre_semester_non_credit_course,
+    is_standard_fasilkom_semester1_course,
+    normalize_event_key,
+    parse_academic_term,
+    parse_entry_year_from_npm,
+    parse_scele_student_identity,
+)
+from app.services.sso_ui import (
+    SSO_SESSION_COOKIE_NAME,
+    build_service_url,
+    build_sso_login_url,
+    build_sso_logout_url,
+    get_initials,
+    parse_cas_validate_xml,
+    sanitize_next_path,
+)
+from app.services.ui_org_map import resolve_ui_org
+
+
+@pytest.fixture(autouse=True)
+def isolated_temp_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point DATABASE_URL at an isolated temp SQLite file for every test."""
+    db_file = tmp_path / "test_sceleflow.db"
+    monkeypatch.setenv("DATABASE_URL", str(db_file))
+    reset_schema_cache()
+    ensure_db_schema_ready()
+    yield db_file
+    reset_schema_cache()
+
+
+@pytest.fixture()
+def client(isolated_temp_db: Path) -> TestClient:
+    """Return a FastAPI TestClient wired to the isolated temporary DB."""
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def _patch_httpx_mock_transport(
+    monkeypatch: pytest.MonkeyPatch,
+    module: Any,
+    handler: Any,
+) -> None:
+    """Replace httpx.AsyncClient in a module with one backed by MockTransport."""
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+
+    def _client_factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        kwargs["transport"] = transport
+        return real_async_client(*args, **kwargs)
+
+    monkeypatch.setattr(module.httpx, "AsyncClient", _client_factory)
+
+
+# ---------------------------------------------------------------------------
+# 1. Database path resolution, auto-migration, and backfill
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_database_path_variants(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    default_path = resolve_database_path()
+    assert default_path.name == "local.db"
+    assert default_path.parent.name == "api"
+
+    win_uri = f"file:///{tmp_path.as_posix().lstrip('/')}/custom.db"
+    assert resolve_database_path(win_uri) == (tmp_path / "custom.db").resolve()
+
+    rel_uri = "file:./relative_test.db"
+    assert resolve_database_path(rel_uri) == Path("./relative_test.db").resolve()
+
+
+def test_db_schema_auto_migration_and_scele_token_backfill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    legacy_db = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(legacy_db))
+    try:
+        conn.execute(
+            """
+            CREATE TABLE courses (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                credits INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE users (
+                id TEXT PRIMARY KEY NOT NULL,
+                username TEXT NOT NULL,
+                full_name TEXT NOT NULL,
+                last_login_at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE lms_connections (
+                id TEXT PRIMARY KEY NOT NULL,
+                provider TEXT NOT NULL,
+                base_url TEXT NOT NULL,
+                username TEXT,
+                lms_user_id INTEGER,
+                token TEXT,
+                status TEXT NOT NULL DEFAULT 'connected'
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO users (id, username, full_name, last_login_at, created_at) VALUES (?, ?, ?, ?, ?)",
+            ("u-1", "Budi.Santoso", "Budi Santoso", 1000, 1000),
+        )
+        conn.execute(
+            "INSERT INTO lms_connections (id, provider, base_url, username, lms_user_id, token, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                "scele-primary",
+                "moodle",
+                "https://scele.cs.ui.ac.id",
+                "budi.santoso",
+                4242,
+                "tok-backfill-123456",
+                "connected",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    monkeypatch.setenv("DATABASE_URL", str(legacy_db))
+    reset_schema_cache()
+    ensure_db_schema_ready()
+
+    with db_session() as migrated:
+        tables = {
+            row["name"]
+            for row in migrated.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        assert {"courses", "assignments", "lms_connections", "users", "sessions"} <= tables
+
+        course_cols = {
+            row["name"]
+            for row in migrated.execute("PRAGMA table_info(courses)").fetchall()
+        }
+        assert {
+            "code",
+            "semester",
+            "semester_label",
+            "is_current_semester",
+            "is_excluded",
+            "rubric_json",
+            "lms_grade_items_json",
+        } <= course_cols
+
+        user_row = migrated.execute(
+            "SELECT scele_token, scele_user_id, scele_base_url FROM users WHERE id = 'u-1'"
+        ).fetchone()
+        assert user_row is not None
+        assert user_row["scele_token"] == "tok-backfill-123456"
+        assert user_row["scele_user_id"] == 4242
+        assert user_row["scele_base_url"] == "https://scele.cs.ui.ac.id"
+
+
+# ---------------------------------------------------------------------------
+# 2. GPA & Rubric sub-items partial-grading math
+# ---------------------------------------------------------------------------
+
+
+def test_gpa_conversions_summary_and_prediction() -> None:
+    assert LETTER_GRADES[0] == "A"
+    assert GRADE_SCALE["A-"] == 3.7
+    assert score_to_letter(85.0) == "A"
+    assert score_to_letter(84.99) == "A-"
+    assert score_to_letter(80.0) == "A-"
+    assert score_to_letter(75.0) == "B+"
+    assert score_to_letter(70.0) == "B"
+    assert score_to_letter(65.0) == "B-"
+    assert score_to_letter(60.0) == "C+"
+    assert score_to_letter(55.0) == "C"
+    assert score_to_letter(40.0) == "D"
+    assert score_to_letter(39.9) == "E"
+    assert score_to_letter(-10) == "E"
+    assert score_to_letter(120) == "A"
+
+    assert letter_to_grade_point(" b+ ") == 3.3
+    assert letter_to_grade_point("Z") is None
+
+    resolved_num = resolve_course_grade(numeric_score=87.456)
+    assert resolved_num == {"numericScore": 87.46, "letterGrade": "A", "gradePoint": 4.0}
+
+    resolved_let = resolve_course_grade(letter_grade="a-")
+    assert resolved_let == {"numericScore": None, "letterGrade": "A-", "gradePoint": 3.7}
+
+    summary = calculate_gpa(
+        [
+            {"credits": 4, "gradePoint": 4.0},
+            {"credits": 3, "gradePoint": 3.3},
+            {"credits": 3, "gradePoint": None},  # ungraded included in totalCredits only
+            {"credits": 0, "gradePoint": 4.0},   # ignored
+        ]
+    )
+    assert summary == {"gpa": 3.7, "totalCredits": 10, "gradedCredits": 7}
+
+    assert predict_required_gpa(3.5, 20, 3.7, 20) == 3.9
+    assert predict_required_gpa(3.5, 20, 4.5, 20) is None
+    assert predict_required_gpa(3.5, 20, 3.7, 0) is None
+
+
+def test_rubric_presets_subitems_partial_grading_and_hydration() -> None:
+    assert infer_default_fasilkom_credits("Dasar-Dasar Pemrograman 1", "CSGE601020") == 4
+    assert infer_default_fasilkom_credits("Bahasa Inggris Akademik", "UIGE600003") == 2
+    assert infer_default_fasilkom_credits("Kalkulus 1", "CSGE601011") == 3
+
+    ddp1 = get_default_course_rubric("Dasar-Dasar Pemrograman 1", "CSGE601020")
+    assert ddp1["templateKey"] == "ddp1"
+    assert sum(c["weight"] for c in ddp1["components"]) == 105
+    assert ddp1["maxScoreCap"] == 100
+
+    # Partial grading across 10 sub-items in a 20%-weight component (2 graded at 90 and 80)
+    partial_comp = {
+        "id": "matdis1-prequiz",
+        "name": "Pre-Class Quiz",
+        "category": "kuis",
+        "weight": 20,
+        "frequencyNote": "10x",
+        "score": None,
+        "items": [
+            {"id": f"q-{i}", "name": f"Kuis {i}", "score": s, "lmsGradeItemId": None}
+            for i, s in enumerate([90, 80, None, None, None, None, None, None, None, None], start=1)
+        ],
+    }
+    comp_eval = get_component_effective_evaluation(partial_comp)
+    assert comp_eval["hasSubItems"] is True
+    assert comp_eval["totalCount"] == 10
+    assert comp_eval["gradedCount"] == 2
+    assert comp_eval["averageScore"] == 85.0
+    assert comp_eval["gradedWeight"] == 4.0  # 20 * (2/10)
+    assert comp_eval["contribution"] == 3.4  # (170 / 10) * 0.2
+
+    rubric = {
+        "templateKey": "matdis1",
+        "maxScoreCap": 100,
+        "gradeMode": "projected",
+        "components": [
+            partial_comp,
+            {
+                "id": "matdis1-uts",
+                "name": "UTS",
+                "category": "uts",
+                "weight": 80,
+                "frequencyNote": "1x",
+                "score": None,
+                "items": [],
+            },
+        ],
+    }
+    evaluated = evaluate_course_rubric(rubric)
+    assert evaluated["totalWeight"] == 100.0
+    assert evaluated["gradedWeight"] == 4.0
+    assert evaluated["ungradedWeight"] == 96.0
+    assert evaluated["rawAccumulated"] == 3.4
+    assert evaluated["projectedScore"] == 85.0
+    assert evaluated["letterGrade"] == "A"
+    assert evaluated["gradePoint"] == 4.0
+
+    # Accumulated mode & cap
+    acc_rubric = {
+        "templateKey": "ddp1",
+        "maxScoreCap": 100,
+        "gradeMode": "accumulated",
+        "components": [
+            {"id": "c1", "name": "UTS", "category": "uts", "weight": 50, "frequencyNote": "1x", "score": 100, "items": []},
+            {"id": "c2", "name": "UAS", "category": "uas", "weight": 55, "frequencyNote": "1x", "score": 100, "items": []},
+        ],
+    }
+    acc_eval = evaluate_course_rubric(acc_rubric)
+    assert acc_eval["rawAccumulated"] == 105.0
+    assert acc_eval["accumulatedScore"] == 100.0
+    assert acc_eval["effectiveScore"] == 100.0
+    assert all(req["status"] == "secured" for req in acc_eval["requiredRemainingFor"])
+
+    # Hydrate rubric with LMS grade items (filtering out Course total)
+    lms_items = [
+        {"id": "1", "name": "Pre-Class Quiz 1", "itemModule": "quiz", "score": 9.0, "maxScore": 10.0, "percentage": 90.0},
+        {"id": "2", "name": "Pre-Class Quiz 2", "itemModule": "quiz", "score": 8.0, "maxScore": 10.0, "percentage": 80.0},
+        {"id": "99", "name": "Course total", "itemModule": None, "score": 85.0, "maxScore": 100.0, "percentage": 85.0},
+    ]
+    hydrated = hydrate_rubric_with_lms_items(RUBRIC_PRESETS["matdis1"], lms_items)
+    prequiz = next(c for c in hydrated["components"] if c["id"] == "matdis1-prequiz")
+    assert len(prequiz["items"]) == 10  # 2 matched + 8 planned slots
+    assert prequiz["items"][0]["score"] == 90.0
+    assert prequiz["items"][1]["score"] == 80.0
+    assert prequiz["items"][2]["score"] is None
+    assert prequiz["score"] == 85.0
+
+    effective = resolve_effective_rubric(
+        {"name": "Matematika Diskret 1", "code": "CSGE601010", "rubric": None, "lmsGradeItems": lms_items}
+    )
+    assert effective["templateKey"] == "matdis1"
+    validated = validate_course_rubric(effective)
+    assert validated.template_key == "matdis1"
+    validated_items = validate_lms_grade_items(lms_items)
+    assert len(validated_items) == 3
+
+
+# ---------------------------------------------------------------------------
+# 3. Pydantic camelCase schemas
+# ---------------------------------------------------------------------------
+
+
+def test_pydantic_camelcase_schemas_and_validators() -> None:
+    course_in = CreateCourseInput.model_validate(
+        {
+            "code": " CSGE601020 ",
+            "name": "  Dasar Pemrograman 1  ",
+            "semester": 1,
+            "semesterLabel": "Gasal 2025/2026",
+            "isCurrentSemester": True,
+            "isExcluded": False,
+            "credits": 4,
+            "numericScore": 88.5,
+        }
+    )
+    assert course_in.code == "CSGE601020"
+    assert course_in.name == "Dasar Pemrograman 1"
+    assert course_in.semester_label == "Gasal 2025/2026"
+
+    with pytest.raises(ValidationError):
+        UpdateCourseInput.model_validate({"name": None})
+    with pytest.raises(ValidationError):
+        UpdateCourseInput.model_validate({"credits": None})
+
+    assign_in = CreateAssignmentInput.model_validate(
+        {"courseName": "  DDP 1 ", "title": " Lab 01 ", "status": "todo"}
+    )
+    assert assign_in.course_name == "DDP 1"
+    assert assign_in.title == "Lab 01"
+
+    with pytest.raises(ValidationError):
+        UpdateAssignmentInput.model_validate({"title": None})
+
+    with pytest.raises(ValidationError):
+        SceleLoginInput.model_validate({"username": "u", "password": "p", "baseUrl": "ftp://invalid"})
+
+    tok_in = SceleTokenInput.model_validate(
+        {"token": " 1234567890abcdef ", "autoSyncIntervalMinutes": 15}
+    )
+    assert tok_in.token == "1234567890abcdef"
+    assert tok_in.base_url == "https://scele.cs.ui.ac.id"
+
+    settings_in = LmsSettingsInput.model_validate({"autoSyncIntervalMinutes": 60})
+    assert settings_in.auto_sync_interval_minutes == 60
+
+    dto = Course.model_validate(
+        {
+            "id": "c1",
+            "code": "CSGE601020",
+            "name": "DDP 1",
+            "semester": 1,
+            "semesterLabel": "Gasal 2025/2026",
+            "isCurrentSemester": True,
+            "isExcluded": False,
+            "credits": 4,
+            "numericScore": 90.0,
+            "letterGrade": "A",
+            "gradePoint": 4.0,
+            "source": "manual",
+            "lmsCourseId": None,
+            "updatedAt": 123456,
+        }
+    ).model_dump(by_alias=True)
+    assert "isCurrentSemester" in dto
+    assert "lmsGradeItems" in dto
+    assert "numericScore" in dto
+
+
+# ---------------------------------------------------------------------------
+# 4. CAS XML parsing, SSO helpers, and resolve_ui_org
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_ui_org_and_sso_helpers() -> None:
+    assert resolve_ui_org("01.00.12.01") == {
+        "faculty": "Fakultas Ilmu Komputer",
+        "studyProgram": "Ilmu Komputer (S1 Reguler)",
+    }
+    assert resolve_ui_org("02.00.12.01") == {
+        "faculty": "Fakultas Ilmu Komputer",
+        "studyProgram": "Sistem Informasi (S1 Reguler)",
+    }
+    assert resolve_ui_org("01.00.04.01") == {
+        "faculty": "Fakultas Teknik",
+        "studyProgram": None,
+    }
+    assert resolve_ui_org(None) == {"faculty": None, "studyProgram": None}
+    assert resolve_ui_org("   ") == {"faculty": None, "studyProgram": None}
+
+    assert sanitize_next_path("/gpa?tab=1") == "/gpa?tab=1"
+    assert sanitize_next_path("//evil.example") == "/"
+    assert sanitize_next_path("https://evil.example") == "/"
+    assert sanitize_next_path("/bad\\path") == "/"
+    assert sanitize_next_path("/bad\npath") == "/"
+
+    assert get_initials("Muhammad Khiyarul Gulam", "muhammad.khiyarul") == "MK"
+    assert get_initials("Budi", "budi") == "BU"
+
+    svc_url = build_service_url("http://localhost:5173/api/auth/sso/callback", "/gpa")
+    assert "next=%2Fgpa" in svc_url
+    assert "/login?service=" in build_sso_login_url(svc_url)
+    assert "/logout?url=" in build_sso_logout_url("http://localhost:5173")
+
+
+def test_cas_xml_parsing_variants() -> None:
+    valid_xml = """
+    <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
+      <cas:authenticationSuccess>
+        <cas:user>muhammad.khiyarul</cas:user>
+        <cas:attributes>
+          <cas:nama>Muhammad Khiyarul &amp; Co</cas:nama>
+          <cas:npm>2606748704</cas:npm>
+          <cas:kd_org>01.00.12.01</cas:kd_org>
+          <cas:peran_user>mahasiswa</cas:peran_user>
+        </cas:attributes>
+      </cas:authenticationSuccess>
+    </cas:serviceResponse>
+    """
+    parsed = parse_cas_validate_xml(valid_xml)
+    assert parsed["ok"] is True
+    assert parsed["user"] == "muhammad.khiyarul"
+    assert parsed["nama"] == "Muhammad Khiyarul & Co"
+    assert parsed["npm"] == "2606748704"
+    assert parsed["kdOrg"] == "01.00.12.01"
+    assert parsed["role"] == "mahasiswa"
+
+    # Unbound namespace prefix fallback
+    unbound_xml = """
+    <cas:serviceResponse>
+      <cas:authenticationSuccess>
+        <cas:user>andi.wijaya</cas:user>
+        <cas:attributes>
+          <cas:ldap_cn>Andi Wijaya</cas:ldap_cn>
+          <cas:npm>2506123456</cas:npm>
+        </cas:attributes>
+      </cas:authenticationSuccess>
+    </cas:serviceResponse>
+    """
+    parsed_unbound = parse_cas_validate_xml(unbound_xml)
+    assert parsed_unbound["ok"] is True
+    assert parsed_unbound["user"] == "andi.wijaya"
+    assert parsed_unbound["nama"] == "Andi Wijaya"
+
+    fail_xml = """
+    <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
+      <cas:authenticationFailure code="INVALID_TICKET">Ticket expired</cas:authenticationFailure>
+    </cas:serviceResponse>
+    """
+    parsed_fail = parse_cas_validate_xml(fail_xml)
+    assert parsed_fail == {
+        "ok": False,
+        "code": "INVALID_TICKET",
+        "message": "Ticket expired",
+    }
+
+    missing_user_xml = """
+    <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
+      <cas:authenticationSuccess><cas:attributes></cas:attributes></cas:authenticationSuccess>
+    </cas:serviceResponse>
+    """
+    assert parse_cas_validate_xml(missing_user_xml)["code"] == "MISSING_USER"
+    assert parse_cas_validate_xml("<invalid>")[ "code"] == "INVALID_RESPONSE"
+
+
+# ---------------------------------------------------------------------------
+# 5. SCELE helpers, quiz sync & httpx.MockTransport adapter tests
+# ---------------------------------------------------------------------------
+
+
+def test_scele_helper_functions() -> None:
+    ident = parse_scele_student_identity(
+        {"fullname": "Muhammad Khiyarul Gulam - 2606748704", "username": "muhammad.khiyarul"}
+    )
+    assert ident == {"npm": "2606748704", "cleanFullName": "Muhammad Khiyarul Gulam"}
+
+    flat = flatten_moodle_params({"courseids": [101, 102], "nested": {"flag": True}})
+    assert flat == {"courseids[0]": "101", "courseids[1]": "102", "nested[flag]": "1"}
+
+    assert parse_entry_year_from_npm("2606748704") == 2026
+    assert parse_entry_year_from_npm("invalid") is None
+
+    assert is_pre_semester_non_credit_course("Matrikulasi Math 101", "") is True
+    assert is_standard_fasilkom_semester1_course("Dasar-Dasar Pemrograman 1", "CSGE601020") is True
+    assert is_standard_fasilkom_semester1_course("Analisis Algoritma", "CSCM602223") is False
+
+    term = parse_academic_term("Semester Gasal 2026/2027")
+    assert term is not None
+    assert term["label"] == "Gasal 2026/2027"
+    assert term["order"] == 1
+
+    detected = detect_current_semester(
+        [
+            {"id": 1, "fullname": "DDP 1 (Gasal 2026/2027)", "category": 10},
+            {"id": 2, "fullname": "Kalkulus 1", "category": 11},
+        ],
+        {
+            10: {"id": 10, "name": "Gasal 2026/2027"},
+            11: {"id": 11, "name": "Genap 2025/2026"},
+        },
+    )
+    assert detected["activeSemesterLabel"] == "Gasal 2026/2027"
+
+    assert extract_course_code({"shortname": "CSGE601020-A", "fullname": "DDP 1"}) == "CSGE601020"
+    assert clean_course_name({"fullname": "[Reg] Dasar-Dasar Pemrograman 1 Gasal 2026/2027"}) == "Dasar-Dasar Pemrograman 1"
+    assert clean_assignment_title("Lab 01 &amp;   Setup", "Fallback") == "Lab 01 & Setup"
+    assert normalize_event_key("Kuis 1: Pengenalan!") == "kuis1pengenalan"
+
+
+def test_scele_adapter_with_mock_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/login/token.php":
+            body = parse_qs(request.content.decode())
+            if body.get("password") == ["wrong"]:
+                return httpx.Response(
+                    200, json={"error": "Invalid login", "errorcode": "invalidlogin"}
+                )
+            return httpx.Response(200, json={"token": "mock-moodle-token-123"})
+
+        if request.url.path == "/webservice/rest/server.php":
+            body = parse_qs(request.content.decode())
+            wsfunc = (body.get("wsfunction") or [""])[0]
+            if body.get("wstoken") == ["bad-token"]:
+                return httpx.Response(
+                    200, json={"exception": "moodle_exception", "errorcode": "invalidtoken", "message": "Invalid token"}
+                )
+
+            if wsfunc == "core_webservice_get_site_info":
+                return httpx.Response(
+                    200,
+                    json={
+                        "userid": 77,
+                        "username": "muhammad.khiyarul",
+                        "fullname": "Muhammad Khiyarul - 2606748704",
+                    },
+                )
+            if wsfunc == "core_user_get_users_by_field":
+                return httpx.Response(200, json=[{"id": 77, "idnumber": "2606748704"}])
+            if wsfunc == "core_course_get_categories":
+                return httpx.Response(
+                    200, json=[{"id": 5, "name": "Gasal 2026/2027", "parent": 0}]
+                )
+            if wsfunc == "core_enrol_get_users_courses":
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "id": 201,
+                            "shortname": "CSGE601020-2026",
+                            "fullname": "Dasar-Dasar Pemrograman 1 (Gasal 2026/2027)",
+                            "category": 5,
+                            "hidden": False,
+                        }
+                    ],
+                )
+            if wsfunc == "mod_assign_get_assignments":
+                return httpx.Response(
+                    200,
+                    json={
+                        "courses": [
+                            {
+                                "id": 201,
+                                "assignments": [
+                                    {"id": 901, "cmid": 5001, "name": "Lab 01", "duedate": 1790000000}
+                                ],
+                            }
+                        ]
+                    },
+                )
+            if wsfunc == "mod_quiz_get_quizzes_by_courses":
+                return httpx.Response(
+                    200,
+                    json={
+                        "quizzes": [
+                            {
+                                "id": 301,
+                                "course": 201,
+                                "coursemodule": 6001,
+                                "name": "Kuis 1",
+                                "timeclose": 1790100000,
+                            }
+                        ]
+                    },
+                )
+            if wsfunc == "core_calendar_get_action_events_by_timesort":
+                return httpx.Response(
+                    200,
+                    json={
+                        "events": [
+                            # Duplicate quiz should be skipped
+                            {
+                                "id": 1,
+                                "modulename": "quiz",
+                                "instance": 301,
+                                "name": "Kuis 1",
+                                "course": {"id": 201},
+                                "timesort": 1790100000,
+                            }
+                        ]
+                    },
+                )
+            if wsfunc == "mod_assign_get_submission_status":
+                return httpx.Response(
+                    200, json={"lastattempt": {"submission": {"status": "submitted"}}}
+                )
+            if wsfunc == "mod_quiz_get_user_attempts":
+                return httpx.Response(200, json={"attempts": [{"id": 1, "state": "finished"}]})
+            if wsfunc == "gradereport_user_get_grade_items":
+                return httpx.Response(
+                    200,
+                    json={
+                        "usergrades": [
+                            {
+                                "gradeitems": [
+                                    {
+                                        "id": 801,
+                                        "itemtype": "mod",
+                                        "itemmodule": "quiz",
+                                        "itemname": "Kuis 1",
+                                        "graderaw": 9.5,
+                                        "grademax": 10.0,
+                                        "percentageformatted": "95.0 %",
+                                    },
+                                    {
+                                        "id": 802,
+                                        "itemtype": "mod",
+                                        "itemmodule": "quiz",
+                                        "itemname": "Pre-Class Quiz 2",
+                                        "graderaw": 8.0,
+                                        "grademax": 10.0,
+                                        "percentageformatted": "80.0 %",
+                                    },
+                                    {
+                                        "id": 899,
+                                        "itemtype": "course",
+                                        "itemname": "Course total",
+                                        "graderaw": 88.0,
+                                        "grademax": 100.0,
+                                    },
+                                ]
+                            }
+                        ]
+                    },
+                )
+        return httpx.Response(404, text="Not found")
+
+    _patch_httpx_mock_transport(monkeypatch, scele_mod, handler)
+    adapter = SceleAdapter()
+
+    with pytest.raises(SceleAuthError):
+        asyncio.run(adapter.login("https://scele.cs.ui.ac.id", "user", "wrong"))
+
+    login_ok = asyncio.run(adapter.login("https://scele.cs.ui.ac.id/", "muhammad.khiyarul", "secret"))
+    assert login_ok["token"] == "mock-moodle-token-123"
+    assert login_ok["userId"] == 77
+    assert login_ok["npm"] == "2606748704"
+
+    with pytest.raises(SceleAuthError):
+        asyncio.run(adapter.login_with_token("https://scele.cs.ui.ac.id", "bad-token"))
+
+    sync_res = asyncio.run(
+        adapter.fetch_sync_data(
+            "https://scele.cs.ui.ac.id",
+            token="mock-moodle-token-123",
+            user_id=77,
+            entry_year=2026,
+        )
+    )
+    assert sync_res["activeSemesterLabel"] == "Gasal 2026/2027"
+    assert len(sync_res["courses"]) == 1
+    assert sync_res["courses"][0]["numericScore"] == 88.0
+    assert len(sync_res["courses"][0]["lmsGradeItems"]) == 2
+
+    by_id = {a["lmsAssignmentId"]: a for a in sync_res["assignments"]}
+    assert by_id["901"]["status"] == "done"
+    assert by_id["quiz-301"]["status"] == "done"
+    # Backfilled from gradebook quiz items
+    assert "gradequiz-802" in by_id
+    assert by_id["gradequiz-802"]["status"] == "done"
+    assert len(by_id) == 3
+
+
+# ---------------------------------------------------------------------------
+# 6. FastAPI TestClient CRUD & Error Parity
+# ---------------------------------------------------------------------------
+
+
+def test_health_docs_and_error_parity(client: TestClient) -> None:
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    body = health.json()
+    assert body["ok"] is True
+    assert body["service"] == "api"
+    assert body["runtime"] == "python-fastapi"
+
+    docs = client.get("/docs")
+    assert docs.status_code == 200
+    assert "Swagger UI" in docs.text or "swagger-ui" in docs.text
+
+    not_found = client.get("/api/does-not-exist")
+    assert not_found.status_code == 404
+    assert not_found.json() == {"error": "Endpoint tidak ditemukan"}
+
+
+def test_courses_crud_rubric_and_gpa_predict(client: TestClient) -> None:
+    # Invalid scope
+    bad_scope = client.get("/api/courses?scope=invalid")
+    assert bad_scope.status_code == 400
+    assert "error" in bad_scope.json()
+
+    # Create course with rubric (projected mode auto-computes grade)
+    create_res = client.post(
+        "/api/courses",
+        json={
+            "code": "CSGE601020",
+            "name": "Dasar-Dasar Pemrograman 1",
+            "semester": 1,
+            "semesterLabel": "Gasal 2026/2027",
+            "isCurrentSemester": True,
+            "credits": 4,
+            "rubric": {
+                "templateKey": "ddp1",
+                "maxScoreCap": 100,
+                "gradeMode": "projected",
+                "components": [
+                    {
+                        "id": "lab",
+                        "name": "Praktikum Lab",
+                        "category": "praktikum",
+                        "weight": 10,
+                        "frequencyNote": "10x",
+                        "score": None,
+                        "items": [
+                            {"id": "l1", "name": "Lab 1", "score": 92, "lmsGradeItemId": None},
+                            {"id": "l2", "name": "Lab 2", "score": 88, "lmsGradeItemId": None},
+                        ],
+                    },
+                    {
+                        "id": "uts",
+                        "name": "UTS",
+                        "category": "uts",
+                        "weight": 30,
+                        "frequencyNote": "1x",
+                        "score": 84,
+                        "items": [],
+                    },
+                    {
+                        "id": "uas",
+                        "name": "UAS",
+                        "category": "uas",
+                        "weight": 60,
+                        "frequencyNote": "1x",
+                        "score": None,
+                        "items": [],
+                    },
+                ],
+            },
+        },
+    )
+    assert create_res.status_code == 201
+    course = create_res.json()["course"]
+    course_id = course["id"]
+    assert course["letterGrade"] in ("A", "A-")
+    assert course["rubric"]["components"][0]["items"][0]["score"] == 92
+
+    # List courses (both "" and "/")
+    list_res = client.get("/api/courses/?scope=current")
+    assert list_res.status_code == 200
+    payload = list_res.json()
+    assert len(payload["courses"]) == 1
+    assert payload["currentSemesterSummary"]["totalCredits"] == 4
+    assert payload["allTimeSummary"]["totalCredits"] == 4
+
+    # Update course
+    put_res = client.put(
+        f"/api/courses/{course_id}",
+        json={"numericScore": 91.0, "isExcluded": False},
+    )
+    assert put_res.status_code == 200
+    assert put_res.json()["course"]["letterGrade"] == "A"
+
+    # Missing course -> 404
+    assert client.put("/api/courses/missing-id", json={"credits": 3}).status_code == 404
+
+    # GPA Predict
+    pred_ok = client.post(
+        "/api/courses/gpa/predict",
+        json={"currentGpa": 3.5, "completedCredits": 20, "targetGpa": 3.7, "upcomingCredits": 20},
+    )
+    assert pred_ok.status_code == 200
+    assert pred_ok.json() == {"requiredGpa": 3.9}
+
+    pred_bad = client.post(
+        "/api/courses/gpa/predict",
+        json={"currentGpa": 3.5, "completedCredits": 20, "targetGpa": 3.7, "upcomingCredits": 0},
+    )
+    assert pred_bad.status_code == 400
+    assert "error" in pred_bad.json()
+
+    # Delete course
+    del_res = client.delete(f"/api/courses/{course_id}")
+    assert del_res.status_code == 200
+    assert del_res.json() == {"deleted": True, "id": course_id}
+    assert client.delete(f"/api/courses/{course_id}").status_code == 404
+
+
+def test_assignments_crud_and_filters(client: TestClient) -> None:
+    c_res = client.post(
+        "/api/courses",
+        json={"code": "CSCM601150", "name": "Kalkulus 1", "credits": 3},
+    )
+    course_id = c_res.json()["course"]["id"]
+
+    bad_fk = client.post(
+        "/api/assignments",
+        json={"courseId": "nonexistent", "courseName": "Kalkulus 1", "title": "PR 1"},
+    )
+    assert bad_fk.status_code == 400
+
+    a_res = client.post(
+        "/api/assignments",
+        json={
+            "courseId": course_id,
+            "courseName": "Kalkulus 1",
+            "title": "PR 1",
+            "dueAt": "2026-10-01T23:59:00Z",
+            "status": "todo",
+        },
+    )
+    assert a_res.status_code == 201
+    assignment_id = a_res.json()["assignment"]["id"]
+
+    # Insert an LMS quiz assignment directly to test `type=quiz` filter
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO assignments (
+                id, course_id, course_name, title, due_at, status, source, lms_assignment_id, lms_url, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'lms', ?, NULL, ?)
+            """,
+            ("a-quiz-1", course_id, "Kalkulus 1", "Kuis 1", None, "done", "quiz-101", int(time.time() * 1000)),
+        )
+
+    assert client.get("/api/assignments?status=bogus").status_code == 400
+    assert len(client.get(f"/api/assignments?courseId={course_id}&status=todo").json()["assignments"]) == 1
+    assert len(client.get("/api/assignments?type=quiz").json()["assignments"]) == 1
+    assert len(client.get("/api/assignments?type=manual").json()["assignments"]) == 1
+
+    upd = client.patch(f"/api/assignments/{assignment_id}", json={"status": "done"})
+    assert upd.status_code == 200
+    assert upd.json()["assignment"]["status"] == "done"
+
+    assert client.delete(f"/api/assignments/{assignment_id}").status_code == 200
+    assert client.delete(f"/api/assignments/{assignment_id}").status_code == 404
+
+
+def test_auth_and_lms_routes(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Unauthenticated /me
+    me_unauth = client.get("/api/auth/me")
+    assert me_unauth.status_code == 200
+    assert me_unauth.json()["authenticated"] is False
+
+    # SSO login redirect
+    sso_redir = client.get("/api/auth/sso/login?next=/gpa", follow_redirects=False)
+    assert sso_redir.status_code == 302
+    assert "sso.ui.ac.id/cas2/login" in sso_redir.headers["location"]
+
+    # Callback missing ticket
+    cb_missing = client.get("/api/auth/sso/callback", follow_redirects=False)
+    assert cb_missing.status_code == 302
+    assert "sso_error=missing_ticket" in cb_missing.headers["location"]
+
+    # Mock CAS validation in sso_ui module for /api/auth/sso/callback
+    def cas_handler(request: httpx.Request) -> httpx.Response:
+        if "/serviceValidate" in request.url.path:
+            return httpx.Response(
+                200,
+                text="""
+                <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
+                  <cas:authenticationSuccess>
+                    <cas:user>muhammad.khiyarul</cas:user>
+                    <cas:attributes>
+                      <cas:nama>Muhammad Khiyarul Gulam</cas:nama>
+                      <cas:npm>2606748704</cas:npm>
+                      <cas:kd_org>01.00.12.01</cas:kd_org>
+                    </cas:attributes>
+                  </cas:authenticationSuccess>
+                </cas:serviceResponse>
+                """,
+            )
+        return httpx.Response(404)
+
+    _patch_httpx_mock_transport(monkeypatch, sso_mod, cas_handler)
+
+    cb_ok = client.get(
+        "/api/auth/sso/callback?ticket=ST-MOCK-123&next=/assignments",
+        follow_redirects=False,
+    )
+    assert cb_ok.status_code == 302
+    assert cb_ok.headers["location"].endswith("/assignments")
+    cookie_val = cb_ok.cookies.get(SSO_SESSION_COOKIE_NAME)
+    assert cookie_val
+
+    me_auth = client.get("/api/auth/me")
+    assert me_auth.status_code == 200
+    me_data = me_auth.json()
+    assert me_data["authenticated"] is True
+    assert me_data["user"]["username"] == "muhammad.khiyarul"
+    assert me_data["user"]["studyProgram"] == "Ilmu Komputer (S1 Reguler)"
+
+    # LMS disconnected initially
+    status_init = client.get("/api/lms/status")
+    assert status_init.status_code == 200
+    assert status_init.json()["connected"] is False
+
+    sync_disconn = client.post("/api/lms/sync")
+    assert sync_disconn.status_code == 400
+    assert sync_disconn.json()["code"] == "LMS_NOT_CONNECTED"
+
+    # Mock SCELE token connect & sync
+    async def mock_login_with_token(*, base_url: str, token: str) -> dict[str, Any]:
+        return {
+            "token": token,
+            "userId": 77,
+            "username": "muhammad.khiyarul",
+            "fullName": "Muhammad Khiyarul Gulam",
+            "baseUrl": base_url.rstrip("/"),
+            "npm": "2606748704",
+            "cleanFullName": "Muhammad Khiyarul Gulam",
+        }
+
+    async def mock_fetch_sync_data(**_kwargs: Any) -> dict[str, Any]:
+        return {
+            "activeSemesterLabel": "Gasal 2026/2027",
+            "courses": [
+                {
+                    "lmsCourseId": "555",
+                    "code": "CSGE601010",
+                    "name": "Matematika Diskret 1",
+                    "semester": 1,
+                    "semesterLabel": "Gasal 2026/2027",
+                    "isCurrentSemester": True,
+                    "isPreEntryAudit": False,
+                    "credits": 3,
+                    "numericScore": 90.0,
+                    "lmsGradeItems": [
+                        {
+                            "id": "g1",
+                            "name": "Pre-Class Quiz 1",
+                            "itemModule": "quiz",
+                            "score": 9.0,
+                            "maxScore": 10.0,
+                            "percentage": 90.0,
+                        }
+                    ],
+                }
+            ],
+            "assignments": [
+                {
+                    "lmsAssignmentId": "quiz-701",
+                    "lmsCourseId": "555",
+                    "courseName": "Matematika Diskret 1",
+                    "title": "Pre-Class Quiz 1",
+                    "dueAt": None,
+                    "status": "done",
+                    "lmsUrl": "https://scele.cs.ui.ac.id/mod/quiz/view.php?id=701",
+                }
+            ],
+            "syncedAt": int(time.time() * 1000),
+        }
+
+    monkeypatch.setattr(scele_mod.scele_adapter, "login_with_token", mock_login_with_token)
+    monkeypatch.setattr(scele_mod.scele_adapter, "fetch_sync_data", mock_fetch_sync_data)
+
+    tok_res = client.post(
+        "/api/lms/scele/token",
+        json={"token": "mock-token-abcdef123456", "autoSyncIntervalMinutes": 30},
+    )
+    assert tok_res.status_code == 200
+    assert tok_res.json()["ok"] is True
+    assert tok_res.json()["status"]["connected"] is True
+
+    # Settings update
+    set_res = client.put("/api/lms/settings", json={"autoSyncIntervalMinutes": 15})
+    assert set_res.status_code == 200
+    assert set_res.json()["status"]["autoSyncIntervalMinutes"] == 15
+
+    # Manual sync
+    sync_ok = client.post("/api/lms/sync")
+    assert sync_ok.status_code == 200
+    assert sync_ok.json()["ok"] is True
+
+    # Auto-hydration when lms_connections row is deleted while user still has scele_token
+    with db_session() as conn:
+        conn.execute("DELETE FROM lms_connections")
+    hydrated_status = client.get("/api/lms/status")
+    assert hydrated_status.status_code == 200
+    assert hydrated_status.json()["connected"] is True
+
+    # Disconnect & logout
+    disc = client.delete("/api/lms/disconnect")
+    assert disc.status_code == 200
+    assert disc.json()["status"]["connected"] is False
+
+    out = client.post("/api/auth/logout")
+    assert out.status_code == 200
+    assert out.json()["ok"] is True
+    assert client.get("/api/auth/me").json()["authenticated"] is False

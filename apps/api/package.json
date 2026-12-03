@@ -2,27 +2,10 @@
   "name": "@ddp/api",
   "version": "0.1.0",
   "private": true,
-  "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "start": "tsx src/index.ts",
-    "typecheck": "tsc --noEmit",
-    "db:push": "drizzle-kit push",
-    "db:studio": "drizzle-kit studio"
-  },
-  "dependencies": {
-    "@ddp/shared": "*",
-    "@hono/node-server": "^2.1.11",
-    "@hono/zod-validator": "^0.9.1",
-    "@libsql/client": "^0.18.0",
-    "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.22",
-    "zod": "^4.6.7"
-  },
-  "devDependencies": {
-    "@types/node": "^26.6.7",
-    "drizzle-kit": "^0.31.11",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "dev": "python run.py --reload",
+    "start": "python run.py",
+    "test": ".\\.venv\\Scripts\\pytest",
+    "typecheck": "python -m compileall -q app run.py"
   }
 }

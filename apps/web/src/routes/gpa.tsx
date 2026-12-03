@@ -2,6 +2,7 @@ import {
   calculateGpa,
   courseRubricSchema,
   evaluateCourseRubric,
+  getComponentEffectiveEvaluation,
   LETTER_GRADES,
   predictRequiredGpa,
   resolveCourseGrade,
@@ -1662,6 +1663,15 @@ function GpaPage() {
               >
                 {filteredCourses.map((course) => {
                   const isSelected = activeCourse?.id === course.id;
+                  const effectiveRubric = resolveEffectiveRubric(course);
+                  const evalSummary = evaluateCourseRubric(effectiveRubric);
+                  const isManual = effectiveRubric.gradeMode === "manual";
+                  const displayLetter = isManual
+                    ? course.letterGrade
+                    : evalSummary.gradedWeight > 0
+                      ? evalSummary.letterGrade
+                      : course.letterGrade;
+
                   return (
                     <button
                       key={course.id}
@@ -1682,12 +1692,12 @@ function GpaPage() {
                       <span
                         className={cn(
                           "tabular-nums rounded-full px-1.5 py-0.5 text-[11.5px] font-semibold",
-                          course.letterGrade
+                          displayLetter
                             ? "bg-[var(--surface)] text-[var(--brand-tertiary)]"
                             : "bg-[var(--surface-muted)] text-[var(--text-muted)]"
                         )}
                       >
-                        {course.letterGrade ?? "-"}
+                        {displayLetter ?? "-"}
                       </span>
                     </button>
                   );
@@ -1710,6 +1720,28 @@ function GpaPage() {
                       const isSelected = activeCourse?.id === course.id;
                       const effectiveRubric = resolveEffectiveRubric(course);
                       const evalSummary = evaluateCourseRubric(effectiveRubric);
+                      const isManual = effectiveRubric.gradeMode === "manual";
+                      const displayLetter = isManual
+                        ? course.letterGrade
+                        : evalSummary.gradedWeight > 0
+                          ? evalSummary.letterGrade
+                          : course.letterGrade;
+                      const displayScore = isManual
+                        ? course.numericScore
+                        : evalSummary.gradedWeight > 0
+                          ? evalSummary.effectiveScore
+                          : course.numericScore;
+                      const gradedComponentCount =
+                        effectiveRubric.components.filter(
+                          (c) => getComponentEffectiveEvaluation(c).gradedCount > 0
+                        ).length;
+                      const gradedLabel =
+                        displayScore !== null
+                          ? `${displayScore.toFixed(1)} poin`
+                          : evalSummary.gradedWeight > 0 ||
+                              gradedComponentCount > 0
+                            ? `${gradedComponentCount}/${effectiveRubric.components.length} dinilai`
+                            : "Belum dinilai";
                       const weightProgress = Math.min(
                         100,
                         Math.max(0, evalSummary.gradedWeight)
@@ -1736,12 +1768,12 @@ function GpaPage() {
                             <span
                               className={cn(
                                 "tabular-nums shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-semibold",
-                                course.letterGrade
+                                displayLetter
                                   ? "border border-[var(--brand-primary)]/25 bg-[var(--brand-aura)] text-[var(--brand-tertiary)]"
                                   : "border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]"
                               )}
                             >
-                              {course.letterGrade ?? "-"}
+                              {displayLetter ?? "-"}
                             </span>
                           </div>
 
@@ -1750,9 +1782,7 @@ function GpaPage() {
                               {course.credits} SKS · Sem {course.semester}
                             </span>
                             <span className="font-medium text-[var(--text)]">
-                              {course.numericScore !== null
-                                ? `${course.numericScore.toFixed(1)} poin`
-                                : "Belum dinilai"}
+                              {gradedLabel}
                             </span>
                           </div>
 
