@@ -6,3 +6,7 @@ dist
 *.db-wal
 *.db-shm
 apps/web/src/routeTree.gen.ts
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

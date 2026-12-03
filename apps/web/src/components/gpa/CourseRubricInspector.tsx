@@ -1,13 +1,18 @@
 import {
   evaluateCourseRubric,
+  generateDefaultSubItems,
+  getComponentEffectiveEvaluation,
   getDefaultCourseRubric,
+  hydrateRubricWithLmsItems,
   LETTER_GRADES,
+  parsePlannedItemCount,
   resolveEffectiveRubric,
   RUBRIC_PRESET_LABELS,
   RUBRIC_PRESETS,
   type Course,
   type CourseRubric,
   type CourseRubricComponent,
+  type CourseRubricSubItem,
   type LetterGrade,
   type RubricGradeMode,
   type RubricPresetKey,
@@ -78,7 +83,12 @@ function clonePreset(presetKey: RubricPresetKey): CourseRubric {
     templateKey: preset.templateKey,
     maxScoreCap: preset.maxScoreCap,
     gradeMode: preset.gradeMode,
-    components: preset.components.map((component) => ({ ...component })),
+    components: preset.components.map((component) => ({
+      ...component,
+      items: (component.items as ReadonlyArray<CourseRubricSubItem>).map(
+        (item) => ({ ...item })
+      ),
+    })),
   };
 }
 
@@ -190,21 +200,31 @@ export function CourseRubricInspector({
     course.numericScore !== null ? String(course.numericScore) : ""
   );
   const [sceleItemsOpen, setSceleItemsOpen] = useState(false);
+  const [expandedComponentIds, setExpandedComponentIds] = useState<
+    Record<string, boolean>
+  >({});
 
   const prevCourseIdRef = useRef<string>(course.id);
   const prevServerRubricJsonRef = useRef<string>(
     JSON.stringify(course.rubric ?? null)
   );
+  const prevLmsItemsJsonRef = useRef<string>(
+    JSON.stringify(course.lmsGradeItems)
+  );
 
   useEffect(() => {
     const incomingRubricJson = JSON.stringify(course.rubric ?? null);
+    const incomingLmsItemsJson = JSON.stringify(course.lmsGradeItems);
     const courseChanged = prevCourseIdRef.current !== course.id;
     const serverRubricChanged =
       prevServerRubricJsonRef.current !== incomingRubricJson;
+    const lmsItemsChanged =
+      prevLmsItemsJsonRef.current !== incomingLmsItemsJson;
 
     if (courseChanged) {
       prevCourseIdRef.current = course.id;
       prevServerRubricJsonRef.current = incomingRubricJson;
+      prevLmsItemsJsonRef.current = incomingLmsItemsJson;
       const resolved = resolveEffectiveRubric(course);
       setDraftRubric(resolved);
       setSelectedPreset(
@@ -214,15 +234,17 @@ export function CourseRubricInspector({
         course.numericScore !== null ? String(course.numericScore) : ""
       );
       setSceleItemsOpen(false);
+      setExpandedComponentIds({});
       return;
     }
 
     if (
-      serverRubricChanged &&
+      (serverRubricChanged || (course.rubric === null && lmsItemsChanged)) &&
       saveStatus !== "dirty" &&
       saveStatus !== "saving"
     ) {
       prevServerRubricJsonRef.current = incomingRubricJson;
+      prevLmsItemsJsonRef.current = incomingLmsItemsJson;
       const resolved = resolveEffectiveRubric(course);
       setDraftRubric(resolved);
       setSelectedPreset(
@@ -275,7 +297,10 @@ export function CourseRubricInspector({
   }
 
   function handleResetBrp() {
-    const nextRubric = getDefaultCourseRubric(course.name, course.code);
+    const nextRubric = hydrateRubricWithLmsItems(
+      getDefaultCourseRubric(course.name, course.code),
+      course.lmsGradeItems
+    );
     if (isPresetKey(nextRubric.templateKey)) {
       setSelectedPreset(nextRubric.templateKey);
     }
@@ -304,6 +329,147 @@ export function CourseRubricInspector({
     commitRubric(nextRubric, { immediate });
   }
 
+  function toggleExpanded(compId: string) {
+    setExpandedComponentIds((prev) => ({
+      ...prev,
+      [compId]: !prev[compId],
+    }));
+  }
+
+  function handleExpandSubItems(component: CourseRubricComponent) {
+    const existingItems = component.items ?? [];
+    if (existingItems.length === 0) {
+      const plannedCount = parsePlannedItemCount(component.frequencyNote) ?? 5;
+      const defaultItems = generateDefaultSubItems(component, plannedCount);
+      handleComponentPatch(
+        component.id,
+        { items: defaultItems, score: null },
+        true
+      );
+    }
+    setExpandedComponentIds((prev) => ({
+      ...prev,
+      [component.id]: true,
+    }));
+  }
+
+  function handleSubItemsUpdate(
+    componentId: string,
+    nextItems: CourseRubricSubItem[],
+    immediate = false
+  ) {
+    const graded = nextItems.filter(
+      (s) => s.score !== null && Number.isFinite(s.score)
+    );
+    const sum = graded.reduce(
+      (acc, s) => acc + Math.max(0, Math.min(100, s.score!)),
+      0
+    );
+    const avg =
+      graded.length > 0 ? Number((sum / graded.length).toFixed(2)) : null;
+
+    handleComponentPatch(
+      componentId,
+      { items: nextItems, score: avg },
+      immediate
+    );
+  }
+
+  function handleAddSubItem(component: CourseRubricComponent) {
+    const currentItems = component.items ?? [];
+    if (currentItems.length >= 30) return;
+    const nextIdx = currentItems.length + 1;
+    const generated = generateDefaultSubItems(
+      { ...component, frequencyNote: "" },
+      nextIdx
+    );
+    const templateItem = generated[nextIdx - 1];
+    const newItem: CourseRubricSubItem = {
+      id: `${component.id}-item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: templateItem?.name ?? `Item ${nextIdx}`,
+      score: null,
+      lmsGradeItemId: null,
+    };
+    handleSubItemsUpdate(component.id, [...currentItems, newItem], true);
+  }
+
+  function handleRemoveSubItem(componentId: string, subItemId: string) {
+    const comp = draftRubric.components.find((c) => c.id === componentId);
+    if (!comp) return;
+    const nextItems = (comp.items ?? []).filter((s) => s.id !== subItemId);
+    if (nextItems.length === 0) {
+      setExpandedComponentIds((prev) => ({ ...prev, [componentId]: false }));
+    }
+    handleSubItemsUpdate(componentId, nextItems, true);
+  }
+
+  function handleSubItemNameChange(
+    componentId: string,
+    subItemId: string,
+    value: string
+  ) {
+    const comp = draftRubric.components.find((c) => c.id === componentId);
+    if (!comp) return;
+    const currentItems = comp.items ?? [];
+    const nextItems = currentItems.map((s) =>
+      s.id === subItemId ? { ...s, name: value } : s
+    );
+    if (value.trim() === "") {
+      setDraftRubric((prev) => ({
+        ...prev,
+        components: prev.components.map((c) =>
+          c.id === componentId ? { ...c, items: nextItems } : c
+        ),
+      }));
+      return;
+    }
+    handleSubItemsUpdate(componentId, nextItems, false);
+  }
+
+  function handleSubItemNameBlur(
+    componentId: string,
+    subItemId: string,
+    idx: number
+  ) {
+    const comp = draftRubric.components.find((c) => c.id === componentId);
+    if (!comp) return;
+    const currentItems = comp.items ?? [];
+    const target = currentItems.find((s) => s.id === subItemId);
+    if (target && target.name.trim() === "") {
+      const nextItems = currentItems.map((s) =>
+        s.id === subItemId ? { ...s, name: `Item ${idx + 1}` } : s
+      );
+      handleSubItemsUpdate(componentId, nextItems, true);
+      return;
+    }
+    onFlushPendingSave(course.id);
+  }
+
+  function handleSubItemScoreChange(
+    componentId: string,
+    subItemId: string,
+    value: string
+  ) {
+    const comp = draftRubric.components.find((c) => c.id === componentId);
+    if (!comp) return;
+    const currentItems = comp.items ?? [];
+    if (value.trim() === "") {
+      const nextItems = currentItems.map((s) =>
+        s.id === subItemId ? { ...s, score: null } : s
+      );
+      handleSubItemsUpdate(componentId, nextItems, false);
+      return;
+    }
+    const parsed = Number(value);
+    if (!Number.isNaN(parsed)) {
+      const clamped = Math.max(0, Math.min(100, parsed));
+      const nextItems = currentItems.map((s) =>
+        s.id === subItemId ? { ...s, score: clamped } : s
+      );
+      handleSubItemsUpdate(componentId, nextItems, false);
+    }
+  }
+
   function handleAddComponent() {
     if (draftRubric.components.length >= 20) return;
     const remainingWeight = Math.max(0, 100 - evaluation.totalWeight);
@@ -316,6 +482,7 @@ export function CourseRubricInspector({
       weight: defaultWeight,
       frequencyNote: "",
       score: null,
+      items: [],
     };
     const nextRubric: CourseRubric = {
       ...draftRubric,
@@ -326,12 +493,39 @@ export function CourseRubricInspector({
   }
 
   function handleRemoveComponent(componentId: string) {
+    setExpandedComponentIds((prev) => {
+      if (!(componentId in prev)) return prev;
+      const next = { ...prev };
+      delete next[componentId];
+      return next;
+    });
     const nextRubric: CourseRubric = {
       ...draftRubric,
       templateKey: "custom",
       components: draftRubric.components.filter((c) => c.id !== componentId),
     };
     commitRubric(nextRubric, { immediate: true });
+  }
+
+  const multiItemComponents = draftRubric.components.filter(
+    (c) => (c.items?.length ?? 0) > 0
+  );
+  const hasMultiItemComponents = multiItemComponents.length > 0;
+  const allMultiExpanded =
+    hasMultiItemComponents &&
+    multiItemComponents.every((c) => Boolean(expandedComponentIds[c.id]));
+
+  function handleToggleExpandAll() {
+    if (!hasMultiItemComponents) return;
+    if (allMultiExpanded) {
+      setExpandedComponentIds({});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const comp of multiItemComponents) {
+        next[comp.id] = true;
+      }
+      setExpandedComponentIds(next);
+    }
   }
 
   const isManualMode = draftRubric.gradeMode === "manual";
@@ -762,15 +956,45 @@ export function CourseRubricInspector({
           <h4 className="text-[14px] font-semibold text-[var(--text)]">
             Komponen Penilaian
           </h4>
-          <button
-            type="button"
-            disabled={draftRubric.components.length >= 20}
-            onClick={handleAddComponent}
-            className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full px-2.5 text-[12.5px] font-medium text-[var(--brand-tertiary)] transition-[background-color,color] duration-150 hover:bg-[var(--brand-aura)]/60 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
-          >
-            <PlusSmallIcon />
-            <span>Tambah Komponen</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {course.lmsGradeItems.length > 0 && course.rubric !== null ? (
+              <button
+                type="button"
+                onClick={() =>
+                  commitRubric(
+                    hydrateRubricWithLmsItems(
+                      draftRubric,
+                      course.lmsGradeItems
+                    ),
+                    { immediate: true }
+                  )
+                }
+                className="inline-flex min-h-[30px] cursor-pointer items-center rounded-full px-2.5 text-[12px] font-medium text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)]/75 hover:text-[var(--text)] motion-reduce:transition-none"
+              >
+                Isi dari SCELE
+              </button>
+            ) : null}
+
+            {hasMultiItemComponents ? (
+              <button
+                type="button"
+                onClick={handleToggleExpandAll}
+                className="inline-flex min-h-[30px] cursor-pointer items-center rounded-full px-2.5 text-[12px] font-medium text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)]/75 hover:text-[var(--text)] motion-reduce:transition-none"
+              >
+                {allMultiExpanded ? "Tutup semua" : "Buka semua"}
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              disabled={draftRubric.components.length >= 20}
+              onClick={handleAddComponent}
+              className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full px-2.5 text-[12.5px] font-medium text-[var(--brand-tertiary)] transition-[background-color,color] duration-150 hover:bg-[var(--brand-aura)]/60 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
+            >
+              <PlusSmallIcon />
+              <span>Tambah Komponen</span>
+            </button>
+          </div>
         </div>
 
         {draftRubric.components.length === 0 ? (
@@ -792,10 +1016,11 @@ export function CourseRubricInspector({
 
             <div className="divide-y divide-[var(--border)]/70">
               {draftRubric.components.map((component) => {
-                const contribution =
-                  component.score !== null && Number.isFinite(component.score)
-                    ? (component.score * component.weight) / 100
-                    : null;
+                const compEval = getComponentEffectiveEvaluation(component);
+                const subItems = component.items ?? [];
+                const isExpanded =
+                  compEval.hasSubItems &&
+                  Boolean(expandedComponentIds[component.id]);
 
                 const handleNameChange = (value: string) =>
                   handleComponentPatch(component.id, {
@@ -831,6 +1056,33 @@ export function CourseRubricInspector({
                   }
                 };
 
+                const subItemToggleTrigger = compEval.hasSubItems ? (
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleExpanded(component.id)}
+                    className={cn(
+                      "tabular-nums inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium transition-[background-color,color] duration-150 motion-reduce:transition-none",
+                      isExpanded
+                        ? "bg-[var(--brand-aura)] text-[var(--brand-tertiary)]"
+                        : "bg-[var(--surface-muted)]/75 text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"
+                    )}
+                  >
+                    <ChevronDownIcon open={isExpanded} />
+                    <span>
+                      {compEval.gradedCount}/{compEval.totalCount} item
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleExpandSubItems(component)}
+                    className="inline-flex shrink-0 cursor-pointer items-center rounded-full px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)]/75 hover:text-[var(--text)] motion-reduce:transition-none"
+                  >
+                    Pecah rincian
+                  </button>
+                );
+
                 return (
                   <div key={component.id}>
                     {/* Desktop Single-Row Grid */}
@@ -845,18 +1097,21 @@ export function CourseRubricInspector({
                           onBlur={() => onFlushPendingSave(course.id)}
                           className="w-full min-w-0 rounded-lg border border-transparent bg-transparent px-2 py-1 text-[13.5px] font-medium text-[var(--text)] transition-[border-color,background-color] duration-150 hover:border-[var(--border)] hover:bg-[var(--bg)]/60 focus:border-[var(--brand-primary)] focus:bg-[var(--bg)] motion-reduce:transition-none"
                         />
-                        <input
-                          type="text"
-                          maxLength={60}
-                          placeholder="Catatan / frekuensi (mis. 10x)"
-                          aria-label={`Catatan ${component.name}`}
-                          value={component.frequencyNote}
-                          onChange={(e) =>
-                            handleFrequencyChange(e.target.value)
-                          }
-                          onBlur={() => onFlushPendingSave(course.id)}
-                          className="w-full min-w-0 rounded-lg border border-transparent bg-transparent px-2 py-0.5 text-[12px] text-[var(--text-muted)] placeholder:text-[var(--text-muted)]/65 transition-[border-color,background-color] duration-150 hover:border-[var(--border)] hover:bg-[var(--bg)]/60 focus:border-[var(--brand-primary)] focus:bg-[var(--bg)] motion-reduce:transition-none"
-                        />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            maxLength={60}
+                            placeholder="Catatan / frekuensi (mis. 10x)"
+                            aria-label={`Catatan ${component.name}`}
+                            value={component.frequencyNote}
+                            onChange={(e) =>
+                              handleFrequencyChange(e.target.value)
+                            }
+                            onBlur={() => onFlushPendingSave(course.id)}
+                            className="min-w-[100px] flex-1 rounded-lg border border-transparent bg-transparent px-2 py-0.5 text-[12px] text-[var(--text-muted)] placeholder:text-[var(--text-muted)]/65 transition-[border-color,background-color] duration-150 hover:border-[var(--border)] hover:bg-[var(--bg)]/60 focus:border-[var(--brand-primary)] focus:bg-[var(--bg)] motion-reduce:transition-none"
+                          />
+                          {subItemToggleTrigger}
+                        </div>
                       </div>
 
                       <input
@@ -871,23 +1126,51 @@ export function CourseRubricInspector({
                         className="tabular-nums min-h-[36px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/70 px-2.5 text-right text-[13px] font-medium text-[var(--text)] transition-[border-color] duration-150 focus:border-[var(--brand-primary)] motion-reduce:transition-none"
                       />
 
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        step="0.1"
-                        placeholder="Belum"
-                        aria-label={`Nilai ${component.name}`}
-                        value={component.score === null ? "" : component.score}
-                        onChange={(e) => handleScoreChange(e.target.value)}
-                        onBlur={() => onFlushPendingSave(course.id)}
-                        className="tabular-nums min-h-[36px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/70 px-2.5 text-right text-[13px] font-semibold text-[var(--text)] placeholder:font-normal placeholder:text-[var(--text-muted)]/75 transition-[border-color] duration-150 focus:border-[var(--brand-primary)] motion-reduce:transition-none"
-                      />
+                      {compEval.hasSubItems ? (
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          aria-label={`Nilai rata-rata ${component.name}, klik untuk buka rincian`}
+                          onClick={() => toggleExpanded(component.id)}
+                          className="tabular-nums flex min-h-[36px] w-full cursor-pointer items-center justify-end gap-1 rounded-xl border border-[var(--border)]/80 bg-[var(--surface-muted)]/45 px-2.5 text-right transition-[border-color,background-color] duration-150 hover:border-[var(--brand-primary)]/45 hover:bg-[var(--brand-aura)]/35 motion-reduce:transition-none"
+                        >
+                          <span
+                            className={cn(
+                              "text-[13px]",
+                              compEval.averageScore !== null
+                                ? "font-semibold text-[var(--text)]"
+                                : "font-normal text-[var(--text-muted)]/85"
+                            )}
+                          >
+                            {compEval.averageScore !== null
+                              ? compEval.averageScore.toFixed(1)
+                              : "Belum"}
+                          </span>
+                          <span className="text-[10.5px] font-medium text-[var(--text-muted)]">
+                            rata2
+                          </span>
+                        </button>
+                      ) : (
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step="0.1"
+                          placeholder="Belum"
+                          aria-label={`Nilai ${component.name}`}
+                          value={
+                            component.score === null ? "" : component.score
+                          }
+                          onChange={(e) => handleScoreChange(e.target.value)}
+                          onBlur={() => onFlushPendingSave(course.id)}
+                          className="tabular-nums min-h-[36px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/70 px-2.5 text-right text-[13px] font-semibold text-[var(--text)] placeholder:font-normal placeholder:text-[var(--text-muted)]/75 transition-[border-color] duration-150 focus:border-[var(--brand-primary)] motion-reduce:transition-none"
+                        />
+                      )}
 
                       <div className="tabular-nums text-right text-[13px] text-[var(--text-muted)]">
                         <span className="font-semibold text-[var(--text)]">
-                          {contribution !== null
-                            ? contribution.toFixed(1)
+                          {compEval.contribution !== null
+                            ? compEval.contribution.toFixed(1)
                             : "-"}
                         </span>
                         <span> / {formatScoreValue(component.weight)}</span>
@@ -905,7 +1188,7 @@ export function CourseRubricInspector({
 
                     {/* Mobile Clean 2-Line Stacked Layout */}
                     <div className="space-y-2 py-3 md:hidden">
-                      <div className="space-y-0.5">
+                      <div className="space-y-1">
                         <div className="flex items-center gap-2">
                           <input
                             type="text"
@@ -925,18 +1208,21 @@ export function CourseRubricInspector({
                             <TrashIcon />
                           </button>
                         </div>
-                        <input
-                          type="text"
-                          maxLength={60}
-                          placeholder="Catatan / frekuensi (mis. 10x)"
-                          aria-label={`Catatan ${component.name}`}
-                          value={component.frequencyNote}
-                          onChange={(e) =>
-                            handleFrequencyChange(e.target.value)
-                          }
-                          onBlur={() => onFlushPendingSave(course.id)}
-                          className="w-full min-w-0 rounded-lg border border-transparent bg-transparent px-2 py-0.5 text-[12px] text-[var(--text-muted)] placeholder:text-[var(--text-muted)]/65 transition-[border-color,background-color] duration-150 hover:border-[var(--border)] hover:bg-[var(--bg)]/60 focus:border-[var(--brand-primary)] focus:bg-[var(--bg)] motion-reduce:transition-none"
-                        />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="text"
+                            maxLength={60}
+                            placeholder="Catatan / frekuensi (mis. 10x)"
+                            aria-label={`Catatan ${component.name}`}
+                            value={component.frequencyNote}
+                            onChange={(e) =>
+                              handleFrequencyChange(e.target.value)
+                            }
+                            onBlur={() => onFlushPendingSave(course.id)}
+                            className="min-w-[100px] flex-1 rounded-lg border border-transparent bg-transparent px-2 py-0.5 text-[12px] text-[var(--text-muted)] placeholder:text-[var(--text-muted)]/65 transition-[border-color,background-color] duration-150 hover:border-[var(--border)] hover:bg-[var(--bg)]/60 focus:border-[var(--brand-primary)] focus:bg-[var(--bg)] motion-reduce:transition-none"
+                          />
+                          {subItemToggleTrigger}
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-3 items-end gap-2">
@@ -961,20 +1247,48 @@ export function CourseRubricInspector({
                           <div className="text-[11px] font-medium text-[var(--text-muted)]">
                             Nilai (0-100)
                           </div>
-                          <input
-                            type="number"
-                            min={0}
-                            max={100}
-                            step="0.1"
-                            placeholder="Belum"
-                            aria-label={`Nilai ${component.name}`}
-                            value={
-                              component.score === null ? "" : component.score
-                            }
-                            onChange={(e) => handleScoreChange(e.target.value)}
-                            onBlur={() => onFlushPendingSave(course.id)}
-                            className="tabular-nums min-h-[36px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/70 px-2.5 text-right text-[13px] font-semibold text-[var(--text)] placeholder:font-normal placeholder:text-[var(--text-muted)]/75 transition-[border-color] duration-150 focus:border-[var(--brand-primary)] motion-reduce:transition-none"
-                          />
+                          {compEval.hasSubItems ? (
+                            <button
+                              type="button"
+                              aria-expanded={isExpanded}
+                              aria-label={`Nilai rata-rata ${component.name}, klik untuk buka rincian`}
+                              onClick={() => toggleExpanded(component.id)}
+                              className="tabular-nums flex min-h-[36px] w-full cursor-pointer items-center justify-end gap-1 rounded-xl border border-[var(--border)]/80 bg-[var(--surface-muted)]/45 px-2 text-right transition-[border-color,background-color] duration-150 hover:border-[var(--brand-primary)]/45 hover:bg-[var(--brand-aura)]/35 motion-reduce:transition-none"
+                            >
+                              <span
+                                className={cn(
+                                  "text-[13px]",
+                                  compEval.averageScore !== null
+                                    ? "font-semibold text-[var(--text)]"
+                                    : "font-normal text-[var(--text-muted)]/85"
+                                )}
+                              >
+                                {compEval.averageScore !== null
+                                  ? compEval.averageScore.toFixed(1)
+                                  : "Belum"}
+                              </span>
+                              <span className="text-[10px] font-medium text-[var(--text-muted)]">
+                                rata2
+                              </span>
+                            </button>
+                          ) : (
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step="0.1"
+                              placeholder="Belum"
+                              aria-label={`Nilai ${component.name}`}
+                              value={
+                                component.score === null ? "" : component.score
+                              }
+                              onChange={(e) =>
+                                handleScoreChange(e.target.value)
+                              }
+                              onBlur={() => onFlushPendingSave(course.id)}
+                              className="tabular-nums min-h-[36px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/70 px-2.5 text-right text-[13px] font-semibold text-[var(--text)] placeholder:font-normal placeholder:text-[var(--text-muted)]/75 transition-[border-color] duration-150 focus:border-[var(--brand-primary)] motion-reduce:transition-none"
+                            />
+                          )}
                         </div>
 
                         <div className="min-w-0 space-y-1 text-right">
@@ -983,8 +1297,8 @@ export function CourseRubricInspector({
                           </div>
                           <div className="tabular-nums flex min-h-[36px] items-center justify-end text-[13px] text-[var(--text-muted)]">
                             <span className="font-semibold text-[var(--text)]">
-                              {contribution !== null
-                                ? contribution.toFixed(1)
+                              {compEval.contribution !== null
+                                ? compEval.contribution.toFixed(1)
                                 : "-"}
                             </span>
                             <span>
@@ -994,6 +1308,136 @@ export function CourseRubricInspector({
                         </div>
                       </div>
                     </div>
+
+                    {/* Expanded Sub-Item Panel */}
+                    <AnimatePresence initial={false}>
+                      {isExpanded ? (
+                        <motion.div
+                          initial={
+                            shouldReduceMotion
+                              ? { opacity: 1 }
+                              : { opacity: 0, height: 0 }
+                          }
+                          animate={{ opacity: 1, height: "auto" }}
+                          exit={
+                            shouldReduceMotion
+                              ? { opacity: 0 }
+                              : { opacity: 0, height: 0 }
+                          }
+                          transition={
+                            shouldReduceMotion
+                              ? { duration: 0 }
+                              : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
+                          }
+                          className="overflow-hidden"
+                        >
+                          <div className="mb-3 ml-2 border-l-2 border-[var(--brand-primary)]/30 pl-3 sm:ml-3 sm:pl-4">
+                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                              <div className="tabular-nums text-[12px] text-[var(--text-muted)]">
+                                <span className="font-medium text-[var(--text)]">
+                                  Rincian ({compEval.gradedCount}/
+                                  {compEval.totalCount} dinilai)
+                                </span>
+                                <span aria-hidden="true"> · </span>
+                                <span>
+                                  Rata-rata{" "}
+                                  {compEval.averageScore !== null
+                                    ? compEval.averageScore.toFixed(1)
+                                    : "-"}
+                                </span>
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={subItems.length >= 30}
+                                onClick={() => handleAddSubItem(component)}
+                                className="inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded-full px-2 text-[12px] font-medium text-[var(--brand-tertiary)] transition-[background-color,color] duration-150 hover:bg-[var(--brand-aura)]/60 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
+                              >
+                                <PlusSmallIcon />
+                                <span>Tambah item</span>
+                              </button>
+                            </div>
+
+                            <div
+                              className={cn(
+                                subItems.length >= 6
+                                  ? "grid grid-cols-1 gap-1.5 lg:grid-cols-2"
+                                  : "space-y-1.5"
+                              )}
+                            >
+                              {subItems.map((subItem, idx) => (
+                                <div
+                                  key={subItem.id}
+                                  className="flex items-center gap-2 rounded-xl bg-[var(--surface-muted)]/45 px-2.5 py-1.5"
+                                >
+                                  <span className="tabular-nums w-5 shrink-0 text-[11.5px] font-medium text-[var(--text-muted)]">
+                                    {idx + 1}.
+                                  </span>
+                                  <input
+                                    type="text"
+                                    maxLength={120}
+                                    aria-label={`Nama item ${idx + 1} ${component.name}`}
+                                    value={subItem.name}
+                                    onChange={(e) =>
+                                      handleSubItemNameChange(
+                                        component.id,
+                                        subItem.id,
+                                        e.target.value
+                                      )
+                                    }
+                                    onBlur={() =>
+                                      handleSubItemNameBlur(
+                                        component.id,
+                                        subItem.id,
+                                        idx
+                                      )
+                                    }
+                                    className="min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-0.5 text-[12.5px] font-medium text-[var(--text)] transition-[background-color] duration-150 hover:bg-[var(--surface)] focus:bg-[var(--surface)] motion-reduce:transition-none"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={100}
+                                    step="0.1"
+                                    placeholder="Belum"
+                                    aria-label={`Nilai ${subItem.name}`}
+                                    value={
+                                      subItem.score === null
+                                        ? ""
+                                        : subItem.score
+                                    }
+                                    onChange={(e) =>
+                                      handleSubItemScoreChange(
+                                        component.id,
+                                        subItem.id,
+                                        e.target.value
+                                      )
+                                    }
+                                    onBlur={() =>
+                                      onFlushPendingSave(course.id)
+                                    }
+                                    className="tabular-nums h-8 w-[74px] shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 text-right text-[12.5px] font-semibold text-[var(--text)] placeholder:font-normal placeholder:text-[var(--text-muted)]/75 transition-[border-color] duration-150 focus:border-[var(--brand-primary)] motion-reduce:transition-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleRemoveSubItem(
+                                        component.id,
+                                        subItem.id
+                                      )
+                                    }
+                                    aria-label={`Hapus ${subItem.name}`}
+                                    className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--danger)]/10 hover:text-[var(--danger)] motion-reduce:transition-none"
+                                  >
+                                    <TrashIcon />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </motion.div>
+                      ) : null}
+                    </AnimatePresence>
                   </div>
                 );
               })}
