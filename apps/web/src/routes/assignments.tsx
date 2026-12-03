@@ -1,7 +1,11 @@
-import type {
-  Assignment,
-  AssignmentStatus,
-  CreateAssignmentInput,
+import {
+  filterMeaningfulLmsGradeItems,
+  type Assignment,
+  type AssignmentStatus,
+  type Course,
+  type CreateAssignmentInput,
+  type DataSource,
+  type LmsGradeItem,
 } from "@ddp/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -24,6 +28,43 @@ type DataMode = "preview" | "local";
 type LocalTaskFilter = "all" | AssignmentStatus;
 type DemoTaskFilter = "all" | DemoAssignmentGradingState;
 type AssignmentSortOrder = "oldest" | "newest";
+type AssignmentViewMode = "list" | "by_course";
+type LocalTaskCategory = "Kuis" | "Lab" | "Tugas" | "Ujian";
+
+interface UnifiedLocalTask {
+  kind: "assignment" | "gradebook";
+  id: string;
+  courseId: string | null;
+  courseName: string;
+  title: string;
+  dueAt: string | null;
+  status: AssignmentStatus;
+  source: DataSource;
+  lmsUrl: string | null;
+  updatedAt: number;
+  category: LocalTaskCategory;
+  score: number | null;
+  maxScore: number | null;
+  percentage: number | null;
+  assignment: Assignment | null;
+}
+
+type TaskRowItem = UnifiedLocalTask | DemoSemester1Assignment;
+
+interface CourseFilterOption {
+  key: string;
+  label: string;
+  code: string;
+  count: number;
+}
+
+const VIEW_MODE_OPTIONS: ReadonlyArray<{
+  key: AssignmentViewMode;
+  label: string;
+}> = [
+  { key: "list", label: "Daftar" },
+  { key: "by_course", label: "Per Matkul" },
+];
 
 const SORT_OPTIONS: ReadonlyArray<{
   key: AssignmentSortOrder;
@@ -196,10 +237,52 @@ function getDeadlineUrgency(
   return null;
 }
 
-function isDemoTask(
-  task: Assignment | DemoSemester1Assignment
-): task is DemoSemester1Assignment {
+function normalizeTaskTitleKey(rawTitle: string): string {
+  return rawTitle
+    .toLowerCase()
+    .replace(/\s+(?:is\s+due|closes|opens)\s*$/i, "")
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function inferLocalTaskCategory(
+  rawTitle: string,
+  itemModule?: string | null
+): LocalTaskCategory {
+  if (/\b(?:uts|uas|ujian)\b/i.test(rawTitle)) {
+    return "Ujian";
+  }
+  if (
+    itemModule === "quiz" ||
+    /\b(?:quiz|kuis|pre[- ]?class|preclass)\b/i.test(rawTitle)
+  ) {
+    return "Kuis";
+  }
+  if (/\b(?:lab|praktikum)\b/i.test(rawTitle)) {
+    return "Lab";
+  }
+  return "Tugas";
+}
+
+function formatScoreValue(value: number): string {
+  const rounded = Number(value.toFixed(2));
+  return String(rounded);
+}
+
+function isDemoTask(task: TaskRowItem): task is DemoSemester1Assignment {
   return "gradingState" in task;
+}
+
+function isTaskCompletedOrGraded(task: TaskRowItem): boolean {
+  if (isDemoTask(task)) {
+    return (
+      task.status === "done" ||
+      task.gradingState === "graded" ||
+      task.gradingState === "awaiting_grade"
+    );
+  }
+  return task.status === "done" || task.score !== null;
 }
 
 function AssignmentsPage() {
@@ -210,6 +293,8 @@ function AssignmentsPage() {
   const [localFilter, setLocalFilter] = useState<LocalTaskFilter>("all");
   const [demoFilter, setDemoFilter] = useState<DemoTaskFilter>("all");
   const [sortOrder, setSortOrder] = useState<AssignmentSortOrder>("oldest");
+  const [viewMode, setViewMode] = useState<AssignmentViewMode>("list");
+  const [selectedCourseId, setSelectedCourseId] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
 
@@ -321,11 +406,176 @@ function AssignmentsPage() {
     },
   });
 
-  const courses = isPreview
+  const activeLocalCourses = useMemo(
+    () =>
+      (coursesQuery.data?.courses ?? []).filter((course) => !course.isExcluded),
+    [coursesQuery.data?.courses]
+  );
+
+  const courses: ReadonlyArray<Course> = isPreview
     ? DEMO_SEMESTER1_COURSES
-    : (coursesQuery.data?.courses ?? []);
-  const allAssignments: ReadonlyArray<Assignment | DemoSemester1Assignment> =
-    isPreview ? demoAssignments : (assignmentsQuery.data?.assignments ?? []);
+    : activeLocalCourses;
+
+  const unifiedLocalTasks = useMemo<UnifiedLocalTask[]>(() => {
+    if (isPreview) return [];
+
+    const rawAssignments = assignmentsQuery.data?.assignments ?? [];
+    const courseById = new Map<string, Course>();
+    const courseByName = new Map<string, Course>();
+    const gradeMapByCourseId = new Map<string, Map<string, LmsGradeItem>>();
+
+    for (const course of activeLocalCourses) {
+      courseById.set(course.id, course);
+      courseByName.set(course.name.trim().toLowerCase(), course);
+
+      const meaningful = filterMeaningfulLmsGradeItems(course.lmsGradeItems);
+      const itemMap = new Map<string, LmsGradeItem>();
+      for (const item of meaningful) {
+        const key = normalizeTaskTitleKey(item.name);
+        if (!key) continue;
+        const existing = itemMap.get(key);
+        if (!existing || (existing.score === null && item.score !== null)) {
+          itemMap.set(key, item);
+        }
+      }
+      gradeMapByCourseId.set(course.id, itemMap);
+    }
+
+    const seenCourseTitleKeys = new Set<string>();
+    const combined: UnifiedLocalTask[] = [];
+
+    for (const assignment of rawAssignments) {
+      const matchedCourse =
+        (assignment.courseId
+          ? courseById.get(assignment.courseId)
+          : undefined) ?? courseByName.get(assignment.courseName.trim().toLowerCase());
+      const titleKey = normalizeTaskTitleKey(assignment.title);
+      let matchedGradeItem: LmsGradeItem | undefined;
+
+      if (matchedCourse && titleKey) {
+        seenCourseTitleKeys.add(`${matchedCourse.id}::${titleKey}`);
+        matchedGradeItem = gradeMapByCourseId
+          .get(matchedCourse.id)
+          ?.get(titleKey);
+      }
+
+      combined.push({
+        kind: "assignment",
+        id: assignment.id,
+        courseId: assignment.courseId ?? matchedCourse?.id ?? null,
+        courseName: assignment.courseName,
+        title: assignment.title,
+        dueAt: assignment.dueAt,
+        status: assignment.status,
+        source: assignment.source,
+        lmsUrl: assignment.lmsUrl,
+        updatedAt: assignment.updatedAt,
+        category: inferLocalTaskCategory(
+          assignment.title,
+          matchedGradeItem?.itemModule
+        ),
+        score: matchedGradeItem?.score ?? null,
+        maxScore: matchedGradeItem?.maxScore ?? null,
+        percentage: matchedGradeItem?.percentage ?? null,
+        assignment,
+      });
+    }
+
+    for (const course of activeLocalCourses) {
+      const meaningful = filterMeaningfulLmsGradeItems(course.lmsGradeItems);
+      meaningful.forEach((item, index) => {
+        const titleKey = normalizeTaskTitleKey(item.name);
+        if (!titleKey) return;
+        const dedupeKey = `${course.id}::${titleKey}`;
+        if (seenCourseTitleKeys.has(dedupeKey)) {
+          return;
+        }
+        seenCourseTitleKeys.add(dedupeKey);
+
+        const hasScore = item.score !== null && Number.isFinite(item.score);
+        combined.push({
+          kind: "gradebook",
+          id: `gradebook-${course.id}-${item.id}`,
+          courseId: course.id,
+          courseName: course.name,
+          title: item.name,
+          dueAt: null,
+          status: hasScore ? "done" : "todo",
+          source: "lms",
+          lmsUrl: null,
+          updatedAt: course.updatedAt + index,
+          category: inferLocalTaskCategory(item.name, item.itemModule),
+          score: item.score,
+          maxScore: item.maxScore,
+          percentage: item.percentage,
+          assignment: null,
+        });
+      });
+    }
+
+    return combined;
+  }, [activeLocalCourses, assignmentsQuery.data?.assignments, isPreview]);
+
+  const allTasks: ReadonlyArray<TaskRowItem> = isPreview
+    ? demoAssignments
+    : unifiedLocalTasks;
+
+  const courseMeta = useMemo(() => {
+    const byId = new Map<string, Course>();
+    const byName = new Map<string, Course>();
+    for (const course of courses) {
+      byId.set(course.id, course);
+      byName.set(course.name.trim().toLowerCase(), course);
+    }
+    return { byId, byName };
+  }, [courses]);
+
+  const courseFilterOptions = useMemo<CourseFilterOption[]>(() => {
+    const counts = new Map<string, number>();
+    const labels = new Map<string, { label: string; code: string }>();
+
+    for (const course of courses) {
+      counts.set(course.id, 0);
+      labels.set(course.id, { label: course.name, code: course.code });
+    }
+
+    for (const task of allTasks) {
+      const matched =
+        (task.courseId ? courseMeta.byId.get(task.courseId) : undefined) ??
+        courseMeta.byName.get(task.courseName.trim().toLowerCase());
+      const key = matched
+        ? matched.id
+        : `name:${task.courseName.trim().toLowerCase()}`;
+      if (!labels.has(key)) {
+        labels.set(key, {
+          label: matched ? matched.name : task.courseName.trim() || "Lainnya",
+          code: matched?.code ?? "",
+        });
+      }
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+
+    const options: CourseFilterOption[] = [];
+    for (const [key, count] of counts.entries()) {
+      if (count <= 0) continue;
+      const meta = labels.get(key);
+      if (!meta) continue;
+      options.push({
+        key,
+        label: meta.label,
+        code: meta.code,
+        count,
+      });
+    }
+    return options;
+  }, [allTasks, courseMeta, courses]);
+
+  const effectiveCourseFilter = useMemo(() => {
+    if (selectedCourseId === "all") return "all";
+    return courseFilterOptions.some((opt) => opt.key === selectedCourseId)
+      ? selectedCourseId
+      : "all";
+  }, [courseFilterOptions, selectedCourseId]);
 
   function handleCourseSelect(selectedId: string) {
     setCourseId(selectedId);
@@ -340,6 +590,7 @@ function AssignmentsPage() {
     setDemoModified(false);
     setDemoFilter("all");
     setSortOrder("oldest");
+    setSelectedCourseId("all");
     setSearchQuery("");
   }
 
@@ -438,9 +689,13 @@ function AssignmentsPage() {
     mode === "local" && !authUser && !authQuery.isLoading;
   const isLocalLoading =
     mode === "local" &&
-    (authQuery.isLoading || (Boolean(authUser) && assignmentsQuery.isLoading));
+    (authQuery.isLoading ||
+      (Boolean(authUser) &&
+        (assignmentsQuery.isLoading || coursesQuery.isLoading)));
   const localError =
-    mode === "local" && Boolean(authUser) ? assignmentsQuery.error : null;
+    mode === "local" && Boolean(authUser)
+      ? (assignmentsQuery.error ?? coursesQuery.error)
+      : null;
   const isSceleConnected = Boolean(lmsQuery.data?.connected);
 
   const localStats = useMemo(() => {
@@ -448,8 +703,8 @@ function AssignmentsPage() {
     let urgent = 0;
     let done = 0;
 
-    for (const task of allAssignments) {
-      if (task.status === "done") {
+    for (const task of unifiedLocalTasks) {
+      if (isTaskCompletedOrGraded(task)) {
         done += 1;
       } else {
         active += 1;
@@ -459,11 +714,11 @@ function AssignmentsPage() {
       }
     }
 
-    const total = allAssignments.length;
+    const total = unifiedLocalTasks.length;
     const completionPct = total > 0 ? Math.round((done / total) * 100) : 0;
 
     return { active, urgent, done, total, completionPct };
-  }, [allAssignments, nowMs]);
+  }, [nowMs, unifiedLocalTasks]);
 
   const demoStats = useMemo(() => {
     let open = 0;
@@ -508,7 +763,7 @@ function AssignmentsPage() {
 
   const filteredAssignments = useMemo(() => {
     const normalizedSearch = searchQuery.trim().toLowerCase();
-    const filtered = allAssignments.filter((task) => {
+    const filtered = allTasks.filter((task) => {
       if (isPreview) {
         if (
           demoFilter !== "all" &&
@@ -521,12 +776,23 @@ function AssignmentsPage() {
         return false;
       }
 
+      if (effectiveCourseFilter !== "all") {
+        const matched =
+          (task.courseId ? courseMeta.byId.get(task.courseId) : undefined) ??
+          courseMeta.byName.get(task.courseName.trim().toLowerCase());
+        const taskCourseKey = matched
+          ? matched.id
+          : `name:${task.courseName.trim().toLowerCase()}`;
+        if (taskCourseKey !== effectiveCourseFilter) {
+          return false;
+        }
+      }
+
       if (!normalizedSearch) return true;
       return (
         task.title.toLowerCase().includes(normalizedSearch) ||
         task.courseName.toLowerCase().includes(normalizedSearch) ||
-        (isDemoTask(task) &&
-          task.category.toLowerCase().includes(normalizedSearch))
+        task.category.toLowerCase().includes(normalizedSearch)
       );
     });
 
@@ -534,17 +800,324 @@ function AssignmentsPage() {
       compareAssignmentsByDate(a, b, sortOrder)
     );
   }, [
-    allAssignments,
+    allTasks,
+    courseMeta,
     demoFilter,
+    effectiveCourseFilter,
     isPreview,
     localFilter,
     searchQuery,
     sortOrder,
   ]);
 
+  const groupedByCourse = useMemo(() => {
+    if (viewMode !== "by_course") return [];
+
+    const groupMap = new Map<
+      string,
+      { key: string; label: string; code: string; tasks: TaskRowItem[] }
+    >();
+
+    for (const task of filteredAssignments) {
+      const matched =
+        (task.courseId ? courseMeta.byId.get(task.courseId) : undefined) ??
+        courseMeta.byName.get(task.courseName.trim().toLowerCase());
+      const key = matched
+        ? matched.id
+        : `name:${task.courseName.trim().toLowerCase()}`;
+      const label = matched
+        ? matched.name
+        : task.courseName.trim() || "Lainnya";
+      const code = matched?.code ?? "";
+
+      const existing = groupMap.get(key);
+      if (existing) {
+        existing.tasks.push(task);
+      } else {
+        groupMap.set(key, { key, label, code, tasks: [task] });
+      }
+    }
+
+    const orderedKeys = courseFilterOptions.map((opt) => opt.key);
+    return [...groupMap.values()].sort((a, b) => {
+      const idxA = orderedKeys.indexOf(a.key);
+      const idxB = orderedKeys.indexOf(b.key);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+      return a.label.localeCompare(b.label, "id");
+    });
+  }, [courseFilterOptions, courseMeta, filteredAssignments, viewMode]);
+
+  const selectedCourseOption = useMemo(
+    () =>
+      effectiveCourseFilter === "all"
+        ? null
+        : (courseFilterOptions.find(
+            (opt) => opt.key === effectiveCourseFilter
+          ) ?? null),
+    [courseFilterOptions, effectiveCourseFilter]
+  );
+
   const activeFilter = isPreview ? demoFilter : localFilter;
   const hasActiveFilters =
-    activeFilter !== "all" || searchQuery.trim().length > 0;
+    activeFilter !== "all" ||
+    effectiveCourseFilter !== "all" ||
+    searchQuery.trim().length > 0;
+
+  function renderTaskRow(task: TaskRowItem, grouped: boolean) {
+    const demoItem = isDemoTask(task) ? task : null;
+    const localItem = isDemoTask(task) ? null : task;
+    const isGradebook = localItem?.kind === "gradebook";
+    const isUnreleased = demoItem?.gradingState === "unreleased";
+    const urgency =
+      isUnreleased || isGradebook ? null : getDeadlineUrgency(task, nowMs);
+    const isUrgent = urgency !== null;
+    const isDone = task.status === "done";
+    const isStatusPending =
+      !isPreview &&
+      !isGradebook &&
+      updateStatusMutation.isPending &&
+      updateStatusMutation.variables?.id === task.id;
+    const isDeletePending =
+      !isPreview &&
+      !isGradebook &&
+      deleteMutation.isPending &&
+      deleteMutation.variables === task.id;
+
+    const hasLocalScore =
+      localItem !== null &&
+      localItem.score !== null &&
+      Number.isFinite(localItem.score);
+    const localScoreText = hasLocalScore
+      ? `Dinilai ${formatScoreValue(localItem.score!)}/${formatScoreValue(localItem.maxScore ?? 100)}`
+      : null;
+    const demoScoreText =
+      demoItem?.gradingState === "graded" && demoItem.score !== null
+        ? `Dinilai ${demoItem.score}/${demoItem.maxScore ?? 100}`
+        : "Sudah dinilai";
+
+    const TitleTag = grouped ? "h3" : "h2";
+
+    return (
+      <article
+        key={task.id}
+        className={cn(
+          grouped
+            ? "flex flex-col justify-between gap-3 px-5 py-3.5 sm:flex-row sm:items-center"
+            : "card-studio flex flex-col justify-between gap-4 p-4 sm:flex-row sm:items-center sm:px-5 sm:py-4",
+          isUrgent &&
+            (grouped
+              ? "bg-[var(--danger)]/[0.03]"
+              : "border border-[var(--danger)]/45")
+        )}
+      >
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              aria-hidden="true"
+              className={cn(
+                "h-2.5 w-2.5 shrink-0 rounded-full",
+                demoItem?.gradingState === "graded" && "bg-[var(--success)]",
+                demoItem?.gradingState === "awaiting_grade" &&
+                  "bg-[var(--brand-primary)]",
+                demoItem?.gradingState === "unreleased" &&
+                  "bg-[var(--text-muted)]/45",
+                localItem && (isDone || hasLocalScore) && "bg-[var(--success)]",
+                (!demoItem || demoItem.gradingState === "open") &&
+                  !isDone &&
+                  !hasLocalScore &&
+                  isUrgent &&
+                  "bg-[var(--danger)]",
+                (!demoItem || demoItem.gradingState === "open") &&
+                  !isDone &&
+                  !hasLocalScore &&
+                  !isUrgent &&
+                  task.status === "in_progress" &&
+                  "bg-[var(--brand-primary)]",
+                (!demoItem || demoItem.gradingState === "open") &&
+                  !isDone &&
+                  !hasLocalScore &&
+                  !isUrgent &&
+                  task.status === "todo" &&
+                  "bg-[var(--brand-secondary)]",
+                demoItem?.gradingState === "open" &&
+                  isDone &&
+                  "bg-[var(--success)]"
+              )}
+            />
+            <TitleTag
+              className={cn(
+                "text-[14px] font-semibold tracking-[-0.01em] text-[var(--text)]",
+                isDone &&
+                  !isGradebook &&
+                  !hasLocalScore &&
+                  demoItem?.gradingState !== "graded" &&
+                  demoItem?.gradingState !== "awaiting_grade" &&
+                  "line-through text-[var(--text-muted)]"
+              )}
+            >
+              {task.title}
+            </TitleTag>
+
+            {demoItem ? (
+              <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--text)]">
+                {demoItem.category}
+              </span>
+            ) : localItem ? (
+              <>
+                <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--text)]">
+                  {localItem.category}
+                </span>
+                <span
+                  className={cn(
+                    "inline-flex items-center rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                    task.source === "lms"
+                      ? "bg-[var(--brand-aura)] text-[var(--brand-tertiary)]"
+                      : "bg-[var(--surface-muted)] text-[var(--text)]/80"
+                  )}
+                >
+                  {task.source === "lms" ? "SCELE" : "Manual"}
+                </span>
+              </>
+            ) : null}
+
+            {demoItem?.gradingState === "graded" ? (
+              <span className="tabular-nums inline-flex items-center rounded-full border border-[var(--success)]/30 bg-[var(--success)]/12 px-2.5 py-0.5 text-[12px] font-semibold text-[var(--success)]">
+                {demoScoreText}
+              </span>
+            ) : demoItem?.gradingState === "awaiting_grade" ? (
+              <span className="inline-flex items-center rounded-full border border-[var(--brand-primary)]/25 bg-[var(--brand-aura)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--brand-tertiary)]">
+                Dikumpulkan · Belum dinilai
+              </span>
+            ) : demoItem?.gradingState === "unreleased" ? (
+              <span className="inline-flex items-center rounded-full border border-dashed border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text)]/75">
+                Belum rilis
+              </span>
+            ) : localScoreText ? (
+              <span className="tabular-nums inline-flex items-center rounded-full border border-[var(--success)]/30 bg-[var(--success)]/12 px-2.5 py-0.5 text-[12px] font-semibold text-[var(--success)]">
+                {localScoreText}
+              </span>
+            ) : isGradebook ? (
+              <span className="inline-flex items-center rounded-full border border-dashed border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text)]/75">
+                Belum dinilai
+              </span>
+            ) : urgency === "soon" ? (
+              <span className="tabular-nums inline-flex items-center rounded-full border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-2.5 py-0.5 text-[12px] font-semibold text-[var(--danger)]">
+                Tenggat &lt; 48 jam
+              </span>
+            ) : urgency === "overdue" ? (
+              <span className="inline-flex items-center rounded-full border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-2.5 py-0.5 text-[12px] font-semibold text-[var(--danger)]">
+                Terlewat
+              </span>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-[var(--text-muted)]">
+            {!grouped ? (
+              <>
+                <span className="font-medium text-[var(--text)]/85">
+                  {task.courseName}
+                </span>
+                <span aria-hidden="true">·</span>
+              </>
+            ) : null}
+            {isGradebook ? (
+              <span>Sinkronisasi gradebook SCELE</span>
+            ) : (demoItem && demoItem.gradingState === "unreleased") ||
+              task.dueAt === null ? (
+              <span className="font-medium text-[var(--text)]/75">
+                Jadwal belum ada
+              </span>
+            ) : (
+              <span
+                className={cn(
+                  "tabular-nums",
+                  isUrgent && "font-semibold text-[var(--danger)]"
+                )}
+              >
+                Tenggat: {formatDueDate(task.dueAt)}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+          {isGradebook ? (
+            <Link
+              to="/gpa"
+              className="inline-flex min-h-[38px] items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] px-3.5 text-[12.5px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
+            >
+              Lihat di /gpa
+            </Link>
+          ) : (
+            <>
+              {!isDone && !isUnreleased ? (
+                <button
+                  type="button"
+                  disabled={isStatusPending}
+                  onClick={() => {
+                    if (isPreview) {
+                      handleDemoStatusChange(task.id, "done");
+                    } else {
+                      updateStatusMutation.mutate({
+                        id: task.id,
+                        status: "done",
+                      });
+                    }
+                  }}
+                  className="inline-flex min-h-[38px] cursor-pointer items-center justify-center rounded-full border border-[var(--brand-primary)]/30 bg-[var(--brand-aura)]/70 px-3.5 text-[13px] font-semibold text-[var(--brand-tertiary)] transition-[background-color,border-color] duration-150 hover:bg-[var(--brand-aura)] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
+                >
+                  Tandai selesai
+                </button>
+              ) : null}
+
+              <select
+                id={grouped ? `status-group-${task.id}` : `status-${task.id}`}
+                aria-label={`Status ${task.title}`}
+                value={task.status}
+                disabled={isStatusPending}
+                onChange={(e) => {
+                  const nextStatus = e.target.value as AssignmentStatus;
+                  if (isPreview) {
+                    handleDemoStatusChange(task.id, nextStatus);
+                  } else {
+                    updateStatusMutation.mutate({
+                      id: task.id,
+                      status: nextStatus,
+                    });
+                  }
+                }}
+                className="min-h-[38px] cursor-pointer rounded-full border border-[var(--border)] bg-[var(--bg)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--text)] transition-[border-color,background-color] duration-150 focus:border-[var(--brand-primary)] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
+              >
+                <option value="todo">{LOCAL_STATUS_LABELS.todo}</option>
+                <option value="in_progress">
+                  {LOCAL_STATUS_LABELS.in_progress}
+                </option>
+                <option value="done">{LOCAL_STATUS_LABELS.done}</option>
+              </select>
+
+              <button
+                type="button"
+                disabled={isDeletePending}
+                onClick={() => {
+                  if (isPreview) {
+                    handleDemoDelete(task.id);
+                  } else {
+                    deleteMutation.mutate(task.id);
+                  }
+                }}
+                aria-label={`Hapus tugas ${task.title}`}
+                className="inline-flex min-h-[38px] cursor-pointer items-center justify-center rounded-full border border-[var(--danger)]/35 bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--danger)] transition-[background-color,border-color] duration-150 hover:bg-[var(--danger)]/10 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
+              >
+                {isDeletePending ? "Menghapus..." : "Hapus"}
+              </button>
+            </>
+          )}
+        </div>
+      </article>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -985,167 +1558,223 @@ function AssignmentsPage() {
             </div>
           </section>
 
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div
-                role="group"
-                aria-label={
-                  isPreview
-                    ? "Filter status penilaian tugas demo"
-                    : "Filter status tugas"
-                }
-                className="relative inline-flex max-w-full flex-wrap items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
-              >
-                {isPreview
-                  ? DEMO_FILTER_TABS.map((tab) => {
-                      const isActive = demoFilter === tab.key;
-                      return (
-                        <button
-                          key={tab.key}
-                          type="button"
-                          aria-pressed={isActive}
-                          onClick={() => setDemoFilter(tab.key)}
-                          className={cn(
-                            "relative z-10 h-8 cursor-pointer rounded-full px-3 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none sm:px-3.5",
-                            isActive
-                              ? "font-semibold text-[var(--text)]"
-                              : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
-                          )}
-                        >
-                          {isActive ? (
-                            <motion.span
-                              layoutId="tasks-filter-pill-demo"
-                              transition={
-                                shouldReduceMotion
-                                  ? { duration: 0 }
-                                  : { type: "spring", stiffness: 440, damping: 34 }
-                              }
-                              aria-hidden="true"
-                              className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
-                            />
-                          ) : null}
-                          {tab.label}
-                        </button>
-                      );
-                    })
-                  : LOCAL_FILTER_TABS.map((tab) => {
-                      const isActive = localFilter === tab.key;
-                      return (
-                        <button
-                          key={tab.key}
-                          type="button"
-                          aria-pressed={isActive}
-                          onClick={() => setLocalFilter(tab.key)}
-                          className={cn(
-                            "relative z-10 h-8 cursor-pointer rounded-full px-3 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none sm:px-3.5",
-                            isActive
-                              ? "font-semibold text-[var(--text)]"
-                              : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
-                          )}
-                        >
-                          {isActive ? (
-                            <motion.span
-                              layoutId="tasks-filter-pill-local"
-                              transition={
-                                shouldReduceMotion
-                                  ? { duration: 0 }
-                                  : { type: "spring", stiffness: 440, damping: 34 }
-                              }
-                              aria-hidden="true"
-                              className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
-                            />
-                          ) : null}
-                          {tab.label}
-                        </button>
-                      );
-                    })}
-              </div>
-
-              <div
-                role="group"
-                aria-label="Urutkan tugas berdasarkan waktu"
-                className="relative inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
-              >
-                <span
-                  aria-hidden="true"
-                  className="inline-flex items-center pl-2.5 pr-1 text-[var(--text-muted)]"
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div
+                  role="group"
+                  aria-label={
+                    isPreview
+                      ? "Filter status penilaian tugas demo"
+                      : "Filter status tugas"
+                  }
+                  className="relative inline-flex max-w-full flex-wrap items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
                 >
-                  <SortIcon />
-                </span>
-                {SORT_OPTIONS.map((option) => {
-                  const isActive = sortOrder === option.key;
-                  return (
-                    <button
-                      key={option.key}
-                      type="button"
-                      aria-pressed={isActive}
-                      title={option.title}
-                      onClick={() => setSortOrder(option.key)}
-                      className={cn(
-                        "relative z-10 h-8 cursor-pointer rounded-full px-3 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none",
-                        isActive
-                          ? "font-semibold text-[var(--text)]"
-                          : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
-                      )}
-                    >
-                      {isActive ? (
-                        <motion.span
-                          layoutId="tasks-sort-pill"
-                          transition={
-                            shouldReduceMotion
-                              ? { duration: 0 }
-                              : { type: "spring", stiffness: 440, damping: 34 }
-                          }
-                          aria-hidden="true"
-                          className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
-                        />
-                      ) : null}
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {isPreview && (demoModified || hasActiveFilters) ? (
-                <button
-                  type="button"
-                  onClick={handleResetDemo}
-                  className="inline-flex h-9 cursor-pointer items-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
-                >
-                  Reset Demo
-                </button>
-              ) : null}
-            </div>
-
-            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between lg:min-w-0 lg:flex-1 lg:justify-end">
-              <div className="relative min-w-0 flex-1 sm:max-w-xs">
-                <div className="flex h-10 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-[border-color] duration-150 focus-within:border-[var(--brand-primary)] motion-reduce:transition-none">
-                  <SearchIcon />
-                  <input
-                    id="assignments-inline-search"
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    aria-label="Cari tugas berdasarkan judul atau mata kuliah"
-                    placeholder="Filter judul tugas atau mata kuliah..."
-                    className="w-full min-w-0 bg-transparent text-[14px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
-                  />
-                  {searchQuery ? (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      aria-label="Bersihkan filter pencarian"
-                      className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
-                    >
-                      <CloseIcon />
-                    </button>
-                  ) : null}
+                  {isPreview
+                    ? DEMO_FILTER_TABS.map((tab) => {
+                        const isActive = demoFilter === tab.key;
+                        return (
+                          <button
+                            key={tab.key}
+                            type="button"
+                            aria-pressed={isActive}
+                            onClick={() => setDemoFilter(tab.key)}
+                            className={cn(
+                              "relative z-10 h-8 cursor-pointer rounded-full px-3 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none sm:px-3.5",
+                              isActive
+                                ? "font-semibold text-[var(--text)]"
+                                : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                            )}
+                          >
+                            {isActive ? (
+                              <motion.span
+                                layoutId="tasks-filter-pill-demo"
+                                transition={
+                                  shouldReduceMotion
+                                    ? { duration: 0 }
+                                    : { type: "spring", stiffness: 440, damping: 34 }
+                                }
+                                aria-hidden="true"
+                                className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
+                              />
+                            ) : null}
+                            {tab.label}
+                          </button>
+                        );
+                      })
+                    : LOCAL_FILTER_TABS.map((tab) => {
+                        const isActive = localFilter === tab.key;
+                        return (
+                          <button
+                            key={tab.key}
+                            type="button"
+                            aria-pressed={isActive}
+                            onClick={() => setLocalFilter(tab.key)}
+                            className={cn(
+                              "relative z-10 h-8 cursor-pointer rounded-full px-3 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none sm:px-3.5",
+                              isActive
+                                ? "font-semibold text-[var(--text)]"
+                                : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                            )}
+                          >
+                            {isActive ? (
+                              <motion.span
+                                layoutId="tasks-filter-pill-local"
+                                transition={
+                                  shouldReduceMotion
+                                    ? { duration: 0 }
+                                    : { type: "spring", stiffness: 440, damping: 34 }
+                                }
+                                aria-hidden="true"
+                                className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
+                              />
+                            ) : null}
+                            {tab.label}
+                          </button>
+                        );
+                      })}
                 </div>
+
+                <div
+                  role="group"
+                  aria-label="Urutkan tugas berdasarkan waktu"
+                  className="relative inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex items-center pl-2.5 pr-1 text-[var(--text-muted)]"
+                  >
+                    <SortIcon />
+                  </span>
+                  {SORT_OPTIONS.map((option) => {
+                    const isActive = sortOrder === option.key;
+                    return (
+                      <button
+                        key={option.key}
+                        type="button"
+                        aria-pressed={isActive}
+                        title={option.title}
+                        onClick={() => setSortOrder(option.key)}
+                        className={cn(
+                          "relative z-10 h-8 cursor-pointer rounded-full px-3 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none",
+                          isActive
+                            ? "font-semibold text-[var(--text)]"
+                            : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                        )}
+                      >
+                        {isActive ? (
+                          <motion.span
+                            layoutId="tasks-sort-pill"
+                            transition={
+                              shouldReduceMotion
+                                ? { duration: 0 }
+                                : { type: "spring", stiffness: 440, damping: 34 }
+                            }
+                            aria-hidden="true"
+                            className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
+                          />
+                        ) : null}
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Mode tampilan daftar tugas"
+                  className="relative inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                >
+                  {VIEW_MODE_OPTIONS.map((option) => {
+                    const isActive = viewMode === option.key;
+                    return (
+                      <button
+                        key={option.key}
+                        type="button"
+                        aria-pressed={isActive}
+                        onClick={() => setViewMode(option.key)}
+                        className={cn(
+                          "relative z-10 h-8 cursor-pointer rounded-full px-3 text-[13px] whitespace-nowrap transition-[color] duration-150 motion-reduce:transition-none",
+                          isActive
+                            ? "font-semibold text-[var(--text)]"
+                            : "font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                        )}
+                      >
+                        {isActive ? (
+                          <motion.span
+                            layoutId="tasks-view-pill"
+                            transition={
+                              shouldReduceMotion
+                                ? { duration: 0 }
+                                : { type: "spring", stiffness: 440, damping: 34 }
+                            }
+                            aria-hidden="true"
+                            className="absolute inset-0 -z-10 rounded-full bg-[var(--surface-muted)]"
+                          />
+                        ) : null}
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {courseFilterOptions.length > 0 ? (
+                  <select
+                    aria-label="Filter mata kuliah"
+                    value={effectiveCourseFilter}
+                    onChange={(e) => setSelectedCourseId(e.target.value)}
+                    className="h-10 w-full min-w-0 cursor-pointer truncate rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--text)] shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-[border-color] duration-150 focus:border-[var(--brand-primary)] motion-reduce:transition-none sm:w-auto sm:max-w-[230px]"
+                  >
+                    <option value="all">Semua Matkul</option>
+                    {courseFilterOptions.map((option) => (
+                      <option key={option.key} value={option.key}>
+                        {option.label} ({option.count})
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+
+                {isPreview && (demoModified || hasActiveFilters) ? (
+                  <button
+                    type="button"
+                    onClick={handleResetDemo}
+                    className="inline-flex h-9 cursor-pointer items-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
+                  >
+                    Reset Demo
+                  </button>
+                ) : null}
               </div>
 
-              <div className="tabular-nums shrink-0 text-[13px] font-medium text-[var(--text-muted)]">
-                Menampilkan {filteredAssignments.length} dari{" "}
-                {allAssignments.length} item
+              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center lg:min-w-0">
+                <div className="relative min-w-0 flex-1 sm:w-[230px] sm:flex-none">
+                  <div className="flex h-10 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-[border-color] duration-150 focus-within:border-[var(--brand-primary)] motion-reduce:transition-none">
+                    <SearchIcon />
+                    <input
+                      id="assignments-inline-search"
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      aria-label="Cari tugas berdasarkan judul atau mata kuliah"
+                      placeholder="Filter judul atau matkul..."
+                      className="w-full min-w-0 bg-transparent text-[14px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    />
+                    {searchQuery ? (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        aria-label="Bersihkan filter pencarian"
+                        className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
+                      >
+                        <CloseIcon />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="tabular-nums shrink-0 whitespace-nowrap text-[13px] font-medium text-[var(--text-muted)]">
+                  Menampilkan {filteredAssignments.length} dari {allTasks.length}{" "}
+                  item
+                </div>
               </div>
             </div>
           </div>
@@ -1172,7 +1801,10 @@ function AssignmentsPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void assignmentsQuery.refetch()}
+                  onClick={() => {
+                    void assignmentsQuery.refetch();
+                    void coursesQuery.refetch();
+                  }}
                   className="inline-flex h-9 shrink-0 cursor-pointer items-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--text)] transition-[background-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
                 >
                   Coba Lagi
@@ -1188,7 +1820,7 @@ function AssignmentsPage() {
                 ) : null}
               </div>
             </div>
-          ) : allAssignments.length === 0 ? (
+          ) : allTasks.length === 0 ? (
             <div className="card-studio flex flex-col items-center justify-center px-6 py-10 text-center">
               <h2 className="text-[18px] font-semibold tracking-[-0.02em] text-[var(--text)]">
                 {!isPreview && Boolean(authUser) && !isSceleConnected
@@ -1281,11 +1913,13 @@ function AssignmentsPage() {
                 Tidak ada tugas yang cocok dengan filter saat ini
               </p>
               <p className="mt-1 text-[13px] text-[var(--text-muted)]">
-                {isPreview && demoFilter !== "all"
-                  ? `Kategori "${DEMO_FILTER_LABELS[demoFilter]}" tidak memiliki item yang sesuai.`
-                  : !isPreview && localFilter !== "all"
-                    ? `Status "${LOCAL_STATUS_LABELS[localFilter]}" tidak memiliki tugas yang sesuai.`
-                    : `Kata kunci "${searchQuery}" tidak ditemukan pada judul atau mata kuliah.`}
+                {selectedCourseOption
+                  ? `Mata kuliah "${selectedCourseOption.label}" tidak memiliki item pada filter ini.`
+                  : isPreview && demoFilter !== "all"
+                    ? `Kategori "${DEMO_FILTER_LABELS[demoFilter]}" tidak memiliki item yang sesuai.`
+                    : !isPreview && localFilter !== "all"
+                      ? `Status "${LOCAL_STATUS_LABELS[localFilter]}" tidak memiliki tugas yang sesuai.`
+                      : `Kata kunci "${searchQuery}" tidak ditemukan pada judul atau mata kuliah.`}
               </p>
               {hasActiveFilters ? (
                 <button
@@ -1296,6 +1930,7 @@ function AssignmentsPage() {
                     } else {
                       setLocalFilter("all");
                     }
+                    setSelectedCourseId("all");
                     setSearchQuery("");
                   }}
                   className="mt-4 inline-flex h-9 cursor-pointer items-center rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--text)] transition-[background-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
@@ -1304,209 +1939,57 @@ function AssignmentsPage() {
                 </button>
               ) : null}
             </div>
-          ) : (
-            <div className="space-y-3">
-              {filteredAssignments.map((task) => {
-                const demoItem = isDemoTask(task) ? task : null;
-                const isUnreleased = demoItem?.gradingState === "unreleased";
-                const urgency = isUnreleased
-                  ? null
-                  : getDeadlineUrgency(task, nowMs);
-                const isUrgent = urgency !== null;
-                const isDone = task.status === "done";
-                const isStatusPending =
-                  !isPreview &&
-                  updateStatusMutation.isPending &&
-                  updateStatusMutation.variables?.id === task.id;
-                const isDeletePending =
-                  !isPreview &&
-                  deleteMutation.isPending &&
-                  deleteMutation.variables === task.id;
-
-                const scoreText =
-                  demoItem?.gradingState === "graded" && demoItem.score !== null
-                    ? `Dinilai ${demoItem.score}/${demoItem.maxScore ?? 100}`
-                    : "Sudah dinilai";
+          ) : viewMode === "by_course" ? (
+            <div className="space-y-4">
+              {groupedByCourse.map((group) => {
+                const doneOrGradedCount = group.tasks.filter(
+                  isTaskCompletedOrGraded
+                ).length;
 
                 return (
-                  <article
-                    key={task.id}
-                    className={cn(
-                      "card-studio flex flex-col justify-between gap-4 p-4 sm:flex-row sm:items-center sm:px-5 sm:py-4",
-                      isUrgent && "border border-[var(--danger)]/45"
-                    )}
+                  <section
+                    key={group.key}
+                    aria-label={group.label}
+                    className="card-studio overflow-hidden"
                   >
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            "h-2.5 w-2.5 shrink-0 rounded-full",
-                            demoItem?.gradingState === "graded" &&
-                              "bg-[var(--success)]",
-                            demoItem?.gradingState === "awaiting_grade" &&
-                              "bg-[var(--brand-primary)]",
-                            demoItem?.gradingState === "unreleased" &&
-                              "bg-[var(--text-muted)]/45",
-                            (!demoItem || demoItem.gradingState === "open") &&
-                              isDone &&
-                              "bg-[var(--success)]",
-                            (!demoItem || demoItem.gradingState === "open") &&
-                              !isDone &&
-                              isUrgent &&
-                              "bg-[var(--danger)]",
-                            (!demoItem || demoItem.gradingState === "open") &&
-                              !isDone &&
-                              !isUrgent &&
-                              task.status === "in_progress" &&
-                              "bg-[var(--brand-primary)]",
-                            (!demoItem || demoItem.gradingState === "open") &&
-                              !isDone &&
-                              !isUrgent &&
-                              task.status === "todo" &&
-                              "bg-[var(--brand-secondary)]"
-                          )}
-                        />
-                        <h2
-                          className={cn(
-                            "text-[14px] font-semibold tracking-[-0.01em] text-[var(--text)]",
-                            isDone &&
-                              demoItem?.gradingState !== "graded" &&
-                              demoItem?.gradingState !== "awaiting_grade" &&
-                              "line-through text-[var(--text-muted)]"
-                          )}
-                        >
-                          {task.title}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/70 px-5 py-4">
+                      <div className="min-w-0 flex flex-wrap items-center gap-2">
+                        <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-[var(--text)]">
+                          {group.label}
                         </h2>
-
-                        {demoItem ? (
-                          <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--text)]">
-                            {demoItem.category}
-                          </span>
-                        ) : (
-                          <span
-                            className={cn(
-                              "inline-flex items-center rounded-full px-2.5 py-0.5 text-[12px] font-medium",
-                              task.source === "lms"
-                                ? "bg-[var(--brand-aura)] text-[var(--brand-tertiary)]"
-                                : "bg-[var(--surface-muted)] text-[var(--text)]/80"
-                            )}
-                          >
-                            {task.source === "lms" ? "SCELE" : "Manual"}
-                          </span>
-                        )}
-
-                        {demoItem?.gradingState === "graded" ? (
-                          <span className="tabular-nums inline-flex items-center rounded-full border border-[var(--success)]/30 bg-[var(--success)]/12 px-2.5 py-0.5 text-[12px] font-semibold text-[var(--success)]">
-                            {scoreText}
-                          </span>
-                        ) : demoItem?.gradingState === "awaiting_grade" ? (
-                          <span className="inline-flex items-center rounded-full border border-[var(--brand-primary)]/25 bg-[var(--brand-aura)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--brand-tertiary)]">
-                            Dikumpulkan · Belum dinilai
-                          </span>
-                        ) : demoItem?.gradingState === "unreleased" ? (
-                          <span className="inline-flex items-center rounded-full border border-dashed border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text)]/75">
-                            Belum rilis
-                          </span>
-                        ) : urgency === "soon" ? (
-                          <span className="tabular-nums inline-flex items-center rounded-full border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-2.5 py-0.5 text-[12px] font-semibold text-[var(--danger)]">
-                            Tenggat &lt; 48 jam
-                          </span>
-                        ) : urgency === "overdue" ? (
-                          <span className="inline-flex items-center rounded-full border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-2.5 py-0.5 text-[12px] font-semibold text-[var(--danger)]">
-                            Terlewat
+                        {group.code ? (
+                          <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--text-muted)]">
+                            {group.code}
                           </span>
                         ) : null}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-[var(--text-muted)]">
-                        <span className="font-medium text-[var(--text)]/85">
-                          {task.courseName}
+                      <div className="flex items-center gap-3">
+                        <span className="tabular-nums text-[13px] font-medium text-[var(--text-muted)]">
+                          {doneOrGradedCount}/{group.tasks.length} selesai atau
+                          dinilai
                         </span>
-                        <span aria-hidden="true">·</span>
-                        {(demoItem && demoItem.gradingState === "unreleased") ||
-                        task.dueAt === null ? (
-                          <span className="font-medium text-[var(--text)]/75">
-                            Jadwal belum ada
-                          </span>
-                        ) : (
-                          <span
-                            className={cn(
-                              "tabular-nums",
-                              isUrgent && "font-semibold text-[var(--danger)]"
-                            )}
+                        {!isPreview ? (
+                          <Link
+                            to="/gpa"
+                            className="text-[12.5px] font-medium text-[var(--brand-primary)] underline-offset-4 hover:underline"
                           >
-                            Tenggat: {formatDueDate(task.dueAt)}
-                          </span>
-                        )}
+                            Lihat di /gpa
+                          </Link>
+                        ) : null}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-                      {!isDone && !isUnreleased ? (
-                        <button
-                          type="button"
-                          disabled={isStatusPending}
-                          onClick={() => {
-                            if (isPreview) {
-                              handleDemoStatusChange(task.id, "done");
-                            } else {
-                              updateStatusMutation.mutate({
-                                id: task.id,
-                                status: "done",
-                              });
-                            }
-                          }}
-                          className="inline-flex min-h-[40px] cursor-pointer items-center justify-center rounded-full border border-[var(--brand-primary)]/30 bg-[var(--brand-aura)]/70 px-3.5 text-[13px] font-semibold text-[var(--brand-tertiary)] transition-[background-color,border-color] duration-150 hover:bg-[var(--brand-aura)] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
-                        >
-                          Tandai selesai
-                        </button>
-                      ) : null}
-
-                      <select
-                        id={`status-${task.id}`}
-                        aria-label={`Status ${task.title}`}
-                        value={task.status}
-                        disabled={isStatusPending}
-                        onChange={(e) => {
-                          const nextStatus = e.target.value as AssignmentStatus;
-                          if (isPreview) {
-                            handleDemoStatusChange(task.id, nextStatus);
-                          } else {
-                            updateStatusMutation.mutate({
-                              id: task.id,
-                              status: nextStatus,
-                            });
-                          }
-                        }}
-                        className="min-h-[40px] cursor-pointer rounded-full border border-[var(--border)] bg-[var(--bg)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--text)] transition-[border-color,background-color] duration-150 focus:border-[var(--brand-primary)] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
-                      >
-                        <option value="todo">{LOCAL_STATUS_LABELS.todo}</option>
-                        <option value="in_progress">
-                          {LOCAL_STATUS_LABELS.in_progress}
-                        </option>
-                        <option value="done">{LOCAL_STATUS_LABELS.done}</option>
-                      </select>
-
-                      <button
-                        type="button"
-                        disabled={isDeletePending}
-                        onClick={() => {
-                          if (isPreview) {
-                            handleDemoDelete(task.id);
-                          } else {
-                            deleteMutation.mutate(task.id);
-                          }
-                        }}
-                        aria-label={`Hapus tugas ${task.title}`}
-                        className="inline-flex min-h-[40px] cursor-pointer items-center justify-center rounded-full border border-[var(--danger)]/35 bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--danger)] transition-[background-color,border-color] duration-150 hover:bg-[var(--danger)]/10 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
-                      >
-                        {isDeletePending ? "Menghapus..." : "Hapus"}
-                      </button>
+                    <div className="divide-y divide-[var(--border)]/70">
+                      {group.tasks.map((task) => renderTaskRow(task, true))}
                     </div>
-                  </article>
+                  </section>
                 );
               })}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredAssignments.map((task) => renderTaskRow(task, false))}
             </div>
           )}
         </>
