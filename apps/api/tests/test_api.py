@@ -47,10 +47,13 @@ from app.services.gpa import (
 from app.services.rubric import (
     RUBRIC_PRESETS,
     evaluate_course_rubric,
+    filter_meaningful_lms_grade_items,
     get_component_effective_evaluation,
     get_default_course_rubric,
     hydrate_rubric_with_lms_items,
     infer_default_fasilkom_credits,
+    is_practice_or_non_graded_item,
+    is_single_item_exam_component,
     resolve_effective_rubric,
     validate_course_rubric,
     validate_lms_grade_items,
@@ -356,7 +359,7 @@ def test_rubric_presets_subitems_partial_grading_and_hydration() -> None:
     ]
     hydrated = hydrate_rubric_with_lms_items(RUBRIC_PRESETS["matdis1"], lms_items)
     prequiz = next(c for c in hydrated["components"] if c["id"] == "matdis1-prequiz")
-    assert len(prequiz["items"]) == 10  # 2 matched + 8 planned slots
+    assert len(prequiz["items"]) == 12  # 2 matched + 10 planned slots
     assert prequiz["items"][0]["score"] == 90.0
     assert prequiz["items"][1]["score"] == 80.0
     assert prequiz["items"][2]["score"] is None
@@ -370,6 +373,72 @@ def test_rubric_presets_subitems_partial_grading_and_hydration() -> None:
     assert validated.template_key == "matdis1"
     validated_items = validate_lms_grade_items(lms_items)
     assert len(validated_items) == 3
+
+
+def test_matdis1_preset_practice_filtering_and_single_item_exam_hydration() -> None:
+    matdis1 = RUBRIC_PRESETS["matdis1"]
+    assert [(c["id"], c["weight"], c["frequencyNote"]) for c in matdis1["components"]] == [
+        ("matdis1-prequiz", 12, "12x"),
+        ("matdis1-inclass", 28, "7x"),
+        ("matdis1-uts", 30, "1x"),
+        ("matdis1-uas", 30, "1x"),
+    ]
+    assert sum(c["weight"] for c in matdis1["components"]) == 100
+
+    assert is_single_item_exam_component({"category": "uts"}) is True
+    assert is_single_item_exam_component({"category": "uas"}) is True
+    assert is_single_item_exam_component({"category": "kuis"}) is False
+
+    assert is_practice_or_non_graded_item("LATIHAN - Pemanasan UTS 2022", "quiz") is True
+    assert is_practice_or_non_graded_item("LATIHAN - UTS 2021", "quiz") is True
+    assert is_practice_or_non_graded_item("GUI: Three Challenges (from slide)", "assign") is True
+    assert is_practice_or_non_graded_item("Lab 09-Tito", "assign") is True
+    assert is_practice_or_non_graded_item("Lab 09 - Tito Harland", "assign") is True
+    assert is_practice_or_non_graded_item("[Kelas F] Latihan 1: Turunan", "assign") is True
+    assert is_practice_or_non_graded_item("kelas E, latihan due jam 10.50", "assign") is True
+    assert is_practice_or_non_graded_item("UTS Gasal 2025/2026", "quiz") is True
+    assert is_practice_or_non_graded_item("Quiz 1: Numbering System - Rabu, 4 Feb 2026 pk. 08.00 WIB", "quiz") is True
+    assert is_practice_or_non_graded_item("Intro to PSD", "hvp") is True
+    assert is_practice_or_non_graded_item("Ujian Tengah Semester (UTS)", "quiz") is False
+    assert is_practice_or_non_graded_item("Lab 09", "assign") is False
+
+    mixed_items = [
+        {"id": "1", "name": "LATIHAN - Pemanasan UTS 2022", "itemModule": "quiz", "score": None, "maxScore": 10.0, "percentage": None},
+        {"id": "2", "name": "LATIHAN - UTS 2021", "itemModule": "quiz", "score": None, "maxScore": 100.0, "percentage": None},
+        {"id": "3", "name": "GUI: Three Challenges (from slide)", "itemModule": "assign", "score": None, "maxScore": 100.0, "percentage": None},
+        {"id": "4", "name": "Lab 09-Tito", "itemModule": "assign", "score": None, "maxScore": 100.0, "percentage": None},
+        {"id": "5", "name": "Latihan UTS Bagian B - PSD A & C", "itemModule": "quiz", "score": 10.0, "maxScore": 10.0, "percentage": 100.0},
+        {"id": "6", "name": "Ujian Tengah Semester (UTS)", "itemModule": "quiz", "score": 88.0, "maxScore": 100.0, "percentage": 88.0},
+        {"id": "7", "name": "Lab 00", "itemModule": "assign", "score": 100.0, "maxScore": 100.0, "percentage": 100.0},
+        {"id": "8", "name": "Lab 09", "itemModule": "assign", "score": None, "maxScore": 100.0, "percentage": None},
+        {"id": "9", "name": "Tugas Individu 1 - Sistem Bilangan", "itemModule": "assign", "score": 94.0, "maxScore": 100.0, "percentage": 94.0},
+        {"id": "10", "name": "Tugas Individu 4 - Integral Tentu", "itemModule": "assign", "score": None, "maxScore": 100.0, "percentage": None},
+    ]
+    meaningful = filter_meaningful_lms_grade_items(mixed_items)
+    assert [item["name"] for item in meaningful] == [
+        "Ujian Tengah Semester (UTS)",
+        "Lab 00",
+        "Lab 09",
+        "Tugas Individu 1 - Sistem Bilangan",
+        "Tugas Individu 4 - Integral Tentu",
+    ]
+
+    psd_uts_items = [
+        {"id": "45344", "name": "UTS Bag. A - Jumat, 16 Oktober 2026 - pk. 08:45 - 10:45 WIB", "itemModule": "quiz", "score": None, "maxScore": 80.0, "percentage": None},
+        {"id": "47164", "name": "UTS Bag. A - Kamis, 15 Oktober 2026 - pk. 16:00 - 18:00 WIB", "itemModule": "quiz", "score": 68.79, "maxScore": 80.0, "percentage": 85.99},
+        {"id": "45345", "name": "UTS Bag B - Kamis, 15 Oktober 2026 - pk. 18:05 - 18:35 WIB", "itemModule": "quiz", "score": 12.0, "maxScore": 12.0, "percentage": 100.0},
+        {"id": "47165", "name": "UTS Bag B - Jumat, 16 Oktober 2026 - pk. 10:50 - 11:20 WIB", "itemModule": "quiz", "score": None, "maxScore": 12.0, "percentage": None},
+        {"id": "47077", "name": "Latihan UTS Bagian B - PSD A & C", "itemModule": "quiz", "score": 10.0, "maxScore": 10.0, "percentage": 100.0},
+    ]
+    hydrated_psd = hydrate_rubric_with_lms_items(RUBRIC_PRESETS["psd"], psd_uts_items)
+    psd_uts = next(c for c in hydrated_psd["components"] if c["id"] == "psd-uts")
+    psd_uas = next(c for c in hydrated_psd["components"] if c["id"] == "psd-uas")
+    assert psd_uts["items"] == []
+    assert psd_uts["frequencyNote"] == "1x"
+    assert psd_uts["score"] == 87.82
+    assert psd_uas["items"] == []
+    assert psd_uas["frequencyNote"] == "1x"
+    assert psd_uas["score"] is None
 
 
 # ---------------------------------------------------------------------------
