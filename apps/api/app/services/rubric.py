@@ -77,8 +77,8 @@ RUBRIC_PRESETS: dict[str, dict[str, Any]] = {
                 "id": "matdis1-prequiz",
                 "name": "Pre-Class Quiz",
                 "category": "kuis",
-                "weight": 20,
-                "frequencyNote": "10x",
+                "weight": 12,
+                "frequencyNote": "12x",
                 "score": None,
                 "items": [],
             },
@@ -86,26 +86,8 @@ RUBRIC_PRESETS: dict[str, dict[str, Any]] = {
                 "id": "matdis1-inclass",
                 "name": "Partisipasi & In/Post-Class Quiz",
                 "category": "partisipasi",
-                "weight": 10,
-                "frequencyNote": "12x",
-                "score": None,
-                "items": [],
-            },
-            {
-                "id": "matdis1-refleksi",
-                "name": "Refleksi Mingguan",
-                "category": "partisipasi",
-                "weight": 5,
-                "frequencyNote": "Mingguan",
-                "score": None,
-                "items": [],
-            },
-            {
-                "id": "matdis1-tugas",
-                "name": "Tugas / PR",
-                "category": "tugas",
-                "weight": 15,
-                "frequencyNote": "4x",
+                "weight": 28,
+                "frequencyNote": "7x",
                 "score": None,
                 "items": [],
             },
@@ -113,7 +95,7 @@ RUBRIC_PRESETS: dict[str, dict[str, Any]] = {
                 "id": "matdis1-uts",
                 "name": "UTS",
                 "category": "uts",
-                "weight": 25,
+                "weight": 30,
                 "frequencyNote": "1x",
                 "score": None,
                 "items": [],
@@ -122,7 +104,7 @@ RUBRIC_PRESETS: dict[str, dict[str, Any]] = {
                 "id": "matdis1-uas",
                 "name": "UAS",
                 "category": "uas",
-                "weight": 25,
+                "weight": 30,
                 "frequencyNote": "1x",
                 "score": None,
                 "items": [],
@@ -641,6 +623,42 @@ def generate_default_sub_items(
     ]
 
 
+_PRACTICE_OR_NOISE_TITLE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b(latihan|pemanasan|try\s*out|tryout|simulasi|mock|contoh|belajar\s+mandiri|exercise|practice)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"from\s+slide", re.IGNORECASE),
+    re.compile(r"tito(\s+harland)?", re.IGNORECASE),
+    re.compile(r"\blab\s*0?\d+\s*[-\u2013\u2014]\s*[a-z]{3,}", re.IGNORECASE),
+    re.compile(r"\[kelas\s+[a-z]{1,2}\]", re.IGNORECASE),
+    re.compile(r"\bkelas\s+[a-h]\b.*\b(?:latihan|due)\b", re.IGNORECASE),
+    re.compile(r"\b(?:uts|uas)\s+(?:(?:gasal|genap)\s+)?202[0-5]\b", re.IGNORECASE),
+    re.compile(r"^quiz\s+[12]\s*[:\u2013\u2014-]\s*.*feb\s+2026", re.IGNORECASE),
+)
+
+
+def _matches_practice_title_pattern(name: str) -> bool:
+    return any(pattern.search(name) for pattern in _PRACTICE_OR_NOISE_TITLE_PATTERNS)
+
+
+def is_practice_or_non_graded_item(
+    name: str,
+    item_module: str | None = None,
+) -> bool:
+    """Return True for practice, ungraded module, section-specific, or past-year noise items."""
+    mod = (item_module or "").strip().lower()
+    if mod and mod in _NON_ASSESSMENT_LMS_MODULES:
+        return True
+    return _matches_practice_title_pattern(name)
+
+
+def is_single_item_exam_component(component: Any) -> bool:
+    """Return True when a rubric component represents a single-sitting UTS or UAS exam."""
+    category = str(_get_attr_or_key(component, "category", "category", "")).strip().lower()
+    return category in {"uts", "uas"}
+
+
 def _is_ungraded_lms_item(item: Mapping[str, Any]) -> bool:
     return item.get("score") is None and item.get("percentage") is None
 
@@ -666,40 +684,27 @@ def filter_meaningful_lms_grade_items(
     filtered: list[dict[str, Any]] = []
 
     for item in items:
-        if not _is_ungraded_lms_item(item):
-            filtered.append(item)
-            continue
-
-        mod = str(item.get("itemModule") or "").strip().lower()
-        if mod in _NON_ASSESSMENT_LMS_MODULES:
-            continue
-
         name = str(item.get("name", ""))
-        if (
-            re.search(
-                r"\b(latihan|pemanasan|belajar\s+mandiri|tito\s+harland|kelas\s+[a-h]\b)",
-                name,
-                re.IGNORECASE,
-            )
-            or re.search(r"\[kelas\s+[a-h]\]", name, re.IGNORECASE)
-            or re.search(r"lab\s*0?9\s*-\s*tito", name, re.IGNORECASE)
-            or re.search(r"from\s+slide", name, re.IGNORECASE)
-            or re.search(r"^quiz\s+[12]\s*:\s*.*feb\s+2026", name, re.IGNORECASE)
-        ):
+        if _matches_practice_title_pattern(name):
             continue
+
+        if _is_ungraded_lms_item(item):
+            mod = str(item.get("itemModule") or "").strip().lower()
+            if mod in _NON_ASSESSMENT_LMS_MODULES:
+                continue
 
         filtered.append(item)
 
     graded_stems = {
         _normalize_grade_item_stem(str(item.get("name", "")))
         for item in filtered
-        if item.get("score") is not None
+        if not _is_ungraded_lms_item(item)
     }
 
     return [
         item
         for item in filtered
-        if item.get("score") is not None
+        if not _is_ungraded_lms_item(item)
         or _normalize_grade_item_stem(str(item.get("name", ""))) not in graded_stems
     ]
 
@@ -886,6 +891,54 @@ def _extract_lms_pct(item: Mapping[str, Any]) -> float | None:
     return None
 
 
+def _resolve_combined_exam_score(
+    matched: Sequence[Mapping[str, Any]],
+    fallback_score: Any,
+) -> float | None:
+    graded: list[tuple[Mapping[str, Any], float]] = []
+    for item in matched:
+        pct = _extract_lms_pct(item)
+        if pct is not None:
+            graded.append((item, pct))
+
+    if not graded:
+        return (
+            float(fallback_score)
+            if isinstance(fallback_score, (int, float))
+            and not isinstance(fallback_score, bool)
+            and math.isfinite(fallback_score)
+            else None
+        )
+
+    if len(graded) == 1:
+        return graded[0][1]
+
+    with_raw_scores: list[tuple[float, float]] = []
+    for item, _ in graded:
+        score = item.get("score")
+        max_score = item.get("maxScore")
+        if (
+            score is not None
+            and max_score is not None
+            and not isinstance(score, bool)
+            and not isinstance(max_score, bool)
+            and isinstance(score, (int, float))
+            and isinstance(max_score, (int, float))
+            and math.isfinite(score)
+            and math.isfinite(max_score)
+            and max_score > 0
+        ):
+            with_raw_scores.append((float(score), float(max_score)))
+
+    if len(with_raw_scores) == len(graded):
+        total_score = sum(s for s, _ in with_raw_scores)
+        total_max = sum(m for _, m in with_raw_scores)
+        if total_max > 0:
+            return round(max(0.0, min(100.0, (total_score / total_max) * 100.0)), 2)
+
+    return round(sum(pct for _, pct in graded) / len(graded), 2)
+
+
 def hydrate_rubric_with_lms_items(
     rubric: CourseRubric | Mapping[str, Any],
     lms_grade_items: Sequence[Any],
@@ -900,6 +953,17 @@ def hydrate_rubric_with_lms_items(
     for component in cloned["components"]:
         planned = parse_planned_item_count(str(component.get("frequencyNote", "")))
         matched = matched_map.get(str(component["id"]), [])
+
+        if is_single_item_exam_component(component):
+            updated_components.append(
+                {
+                    **component,
+                    "frequencyNote": "1x",
+                    "items": [],
+                    "score": _resolve_combined_exam_score(matched, component.get("score")),
+                }
+            )
+            continue
 
         if len(matched) >= 2 or (planned is not None and planned >= 2):
             sub_items: list[dict[str, Any]] = [
