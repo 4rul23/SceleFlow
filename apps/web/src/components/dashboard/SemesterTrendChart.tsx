@@ -1,5 +1,5 @@
-import { motion, useReducedMotion } from "motion/react";
-import { useEffect, useId, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { SemesterTrendPoint } from "@/data/preview-all-time";
 import { cn } from "@/lib/utils";
 
@@ -43,9 +43,40 @@ export function SemesterTrendChart({
   const shouldReduceMotion = useReducedMotion();
 
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const [tappedIndex, setTappedIndex] = useState<number | null>(null);
+  const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(
+    null
+  );
+  const [plotSize, setPlotSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
+  const [tooltipSize, setTooltipSize] = useState<{
+    width: number;
+    height: number;
+  }>({
+    width: 204,
+    height: 112,
+  });
+
+  const plotContainerRef = useRef<HTMLDivElement | null>(null);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const isPointerDownRef = useRef(false);
+  const hasEnteredRef = useRef(false);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      hasEnteredRef.current = true;
+    }, 650);
+    return () => window.clearTimeout(id);
+  }, []);
 
   useEffect(() => {
     setHoveredIndex(null);
+    setFocusedIndex(null);
+    setTappedIndex(null);
+    setCursorPos(null);
   }, [semesters]);
 
   const selectedIndex =
@@ -53,15 +84,31 @@ export function SemesterTrendChart({
       ? -1
       : semesters.findIndex((item) => item.key === selectedSemesterKey);
 
-  const fallbackIndex = Math.max(0, semesters.length - 1);
-  const activeIndex =
-    hoveredIndex !== null
-      ? hoveredIndex
-      : selectedIndex >= 0
-        ? selectedIndex
-        : fallbackIndex;
+  const interactionIndex =
+    hoveredIndex !== null ? hoveredIndex : focusedIndex;
+  const showTooltip =
+    (hoveredIndex !== null && cursorPos !== null) || focusedIndex !== null;
+  const tooltipPoint =
+    showTooltip && interactionIndex !== null
+      ? semesters[interactionIndex]
+      : undefined;
+  const tappedPoint =
+    tappedIndex !== null ? semesters[tappedIndex] : undefined;
 
-  const activePoint = semesters[activeIndex];
+  useLayoutEffect(() => {
+    if (!tooltipPoint) return;
+    const el = tooltipRef.current;
+    if (!el) return;
+    const nextWidth = el.offsetWidth;
+    const nextHeight = el.offsetHeight;
+    if (nextWidth > 0 && nextHeight > 0) {
+      setTooltipSize((prev) =>
+        prev.width === nextWidth && prev.height === nextHeight
+          ? prev
+          : { width: nextWidth, height: nextHeight }
+      );
+    }
+  }, [tooltipPoint, cursorPos]);
 
   const minRawGpa = semesters.reduce((min, item) => {
     const low = Math.min(item.ips, item.ipk);
@@ -98,22 +145,59 @@ export function SemesterTrendChart({
   }));
   const smoothIpkPath = buildSmoothPath(ipkPoints);
 
-  const activeCx = leftPad + (activeIndex + 0.5) * colStep;
-  const activeBarLeft = activeCx - barWidth / 2;
-  const activeBarRight = activeCx + barWidth / 2;
-  const flipTooltipLeft = activeIndex >= Math.ceil(semesters.length / 2);
+  const updateCursorFromEvent = (clientX: number, clientY: number) => {
+    const container = plotContainerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    setPlotSize({ width: rect.width, height: rect.height });
+    setCursorPos({
+      x: clientX - rect.left,
+      y: clientY - rect.top,
+    });
+  };
 
-  const activeBarY = activePoint ? valueToY(activePoint.ips) : chartBottom;
-  const activeIpkY = activePoint ? valueToY(activePoint.ipk) : chartBottom;
-  const tooltipAnchorX = flipTooltipLeft
-    ? activeBarLeft - 12
-    : activeBarRight + 12;
-  const tooltipLeftPercent = (tooltipAnchorX / svgWidth) * 100;
-  const highestY = Math.min(activeBarY, activeIpkY);
-  const tooltipTopPercent = Math.max(
-    4,
-    Math.min(54, (highestY / svgHeight) * 100 + 2)
-  );
+  const containerWidth =
+    plotSize.width || plotContainerRef.current?.clientWidth || svgWidth;
+  const containerHeight =
+    plotSize.height || plotContainerRef.current?.clientHeight || svgHeight;
+  const tw = tooltipRef.current?.offsetWidth || tooltipSize.width;
+  const th = tooltipRef.current?.offsetHeight || tooltipSize.height;
+  const pad = 8;
+
+  let clampedX = pad;
+  let clampedY = pad;
+  if (hoveredIndex !== null && cursorPos !== null) {
+    const flipLeft = cursorPos.x + 14 + tw > containerWidth - pad;
+    const rawX = flipLeft ? cursorPos.x - tw - 14 : cursorPos.x + 14;
+    const rawY = cursorPos.y - 18;
+    clampedX = Math.max(
+      pad,
+      Math.min(rawX, Math.max(pad, containerWidth - tw - pad))
+    );
+    clampedY = Math.max(
+      pad,
+      Math.min(rawY, Math.max(pad, containerHeight - th - pad))
+    );
+  } else if (focusedIndex !== null && tooltipPoint) {
+    const focusedCx = leftPad + (focusedIndex + 0.5) * colStep;
+    const anchorX = (focusedCx / svgWidth) * containerWidth;
+    const highestBarY = Math.min(
+      valueToY(tooltipPoint.ips),
+      valueToY(tooltipPoint.ipk)
+    );
+    const anchorY = (highestBarY / svgHeight) * containerHeight;
+    const flipLeft = anchorX + 14 + tw > containerWidth - pad;
+    const rawX = flipLeft ? anchorX - tw - 14 : anchorX + 14;
+    const rawY = anchorY - 12;
+    clampedX = Math.max(
+      pad,
+      Math.min(rawX, Math.max(pad, containerWidth - tw - pad))
+    );
+    clampedY = Math.max(
+      pad,
+      Math.min(rawY, Math.max(pad, containerHeight - th - pad))
+    );
+  }
 
   return (
     <section
@@ -150,7 +234,10 @@ export function SemesterTrendChart({
           {selectedSemesterKey !== "all" ? (
             <button
               type="button"
-              onClick={() => onSelectSemester("all")}
+              onClick={() => {
+                setTappedIndex(null);
+                onSelectSemester("all");
+              }}
               className="cursor-pointer rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1 text-[13px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
             >
               Tampilkan All-Time
@@ -171,71 +258,98 @@ export function SemesterTrendChart({
         </div>
       ) : (
         <div className="mt-4 sm:mt-5">
-          {activePoint ? (
+          {tappedPoint ? (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3.5 py-2 text-[13px] sm:hidden">
               <span className="font-medium text-[var(--text)]">
-                {activePoint.fullLabel}
+                {tappedPoint.fullLabel}
               </span>
               <div className="flex items-center gap-3 tabular-nums">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-[var(--brand-primary)]" />
                   <span className="font-semibold text-[var(--text)]">
-                    IPS {activePoint.ips.toFixed(2)}
+                    IPS {tappedPoint.ips.toFixed(2)}
                   </span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-[var(--brand-tertiary)]" />
                   <span className="font-semibold text-[var(--text)]">
-                    IPK {activePoint.ipk.toFixed(2)}
+                    IPK {tappedPoint.ipk.toFixed(2)}
                   </span>
                 </span>
               </div>
             </div>
           ) : null}
 
-          <div className="relative aspect-[760/282] w-full">
-            {activePoint ? (
-              <motion.div
-                initial={false}
-                animate={{
-                  left: `${tooltipLeftPercent}%`,
-                  top: `${tooltipTopPercent}%`,
-                  x: flipTooltipLeft ? "-100%" : "0%",
-                }}
-                transition={
-                  shouldReduceMotion
-                    ? { duration: 0 }
-                    : { type: "spring", stiffness: 360, damping: 30 }
-                }
-                className="pointer-events-none absolute z-20 hidden w-max min-w-[196px] rounded-2xl border border-[var(--border)]/90 bg-[var(--surface)] px-3.5 py-2.5 shadow-[0_10px_28px_rgba(15,23,42,0.10)] dark:shadow-[0_12px_30px_rgba(0,0,0,0.45)] sm:block"
-              >
-                <div className="text-[13px] font-semibold text-[var(--text)]">
-                  {activePoint.fullLabel}
-                </div>
-                <div className="mt-1.5 flex items-center justify-between gap-4 text-[13px]">
-                  <span className="inline-flex items-center gap-1.5 text-[var(--text-muted)]">
-                    <span className="h-2 w-2 rounded-full bg-[var(--brand-primary)]" />
-                    <span>IPS</span>
-                  </span>
-                  <span className="tabular-nums font-semibold text-[var(--text)]">
-                    {activePoint.ips.toFixed(2)}
-                  </span>
-                </div>
-                <div className="mt-0.5 flex items-center justify-between gap-4 text-[13px]">
-                  <span className="inline-flex items-center gap-1.5 text-[var(--text-muted)]">
-                    <span className="h-2 w-2 rounded-full border border-[var(--brand-tertiary)] bg-[var(--surface)]" />
-                    <span>IPK Kumulatif</span>
-                  </span>
-                  <span className="tabular-nums font-semibold text-[var(--text)]">
-                    {activePoint.ipk.toFixed(2)}
-                  </span>
-                </div>
-                <div className="mt-1.5 flex items-center justify-between gap-4 border-t border-[var(--border)]/70 pt-1.5 text-[13px] text-[var(--text-muted)]">
-                  <span className="tabular-nums">{activePoint.credits} SKS</span>
-                  <span className="tabular-nums">{activePoint.courseCount} MK</span>
-                </div>
-              </motion.div>
-            ) : null}
+          <div
+            ref={plotContainerRef}
+            onMouseMove={(e) => updateCursorFromEvent(e.clientX, e.clientY)}
+            onMouseLeave={() => {
+              setHoveredIndex(null);
+              setCursorPos(null);
+            }}
+            className="relative aspect-[760/282] w-full"
+          >
+            <AnimatePresence>
+              {tooltipPoint ? (
+                <motion.div
+                  key="trend-chart-tooltip"
+                  ref={tooltipRef}
+                  data-testid="trend-chart-tooltip"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={
+                    shouldReduceMotion
+                      ? { duration: 0 }
+                      : { duration: 0.11, ease: [0.22, 1, 0.36, 1] }
+                  }
+                  style={{
+                    transform: `translate3d(${clampedX}px, ${clampedY}px, 0)`,
+                  }}
+                  className="pointer-events-none absolute left-0 top-0 z-20 hidden sm:block"
+                >
+                  <motion.div
+                    initial={shouldReduceMotion ? false : { scale: 0.96 }}
+                    animate={{ scale: 1 }}
+                    exit={shouldReduceMotion ? undefined : { scale: 0.96 }}
+                    transition={
+                      shouldReduceMotion
+                        ? { duration: 0 }
+                        : { duration: 0.11, ease: [0.22, 1, 0.36, 1] }
+                    }
+                    className="w-max min-w-[196px] rounded-2xl border border-[var(--border)]/90 bg-[var(--surface)] px-3.5 py-2.5 shadow-[0_10px_28px_rgba(15,23,42,0.10)] dark:shadow-[0_12px_30px_rgba(0,0,0,0.45)]"
+                  >
+                    <div className="text-[13px] font-semibold text-[var(--text)]">
+                      {tooltipPoint.fullLabel}
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between gap-4 text-[13px]">
+                      <span className="inline-flex items-center gap-1.5 text-[var(--text-muted)]">
+                        <span className="h-2 w-2 rounded-full bg-[var(--brand-primary)]" />
+                        <span>IPS</span>
+                      </span>
+                      <span className="tabular-nums font-semibold text-[var(--text)]">
+                        {tooltipPoint.ips.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between gap-4 text-[13px]">
+                      <span className="inline-flex items-center gap-1.5 text-[var(--text-muted)]">
+                        <span className="h-2 w-2 rounded-full border border-[var(--brand-tertiary)] bg-[var(--surface)]" />
+                        <span>IPK Kumulatif</span>
+                      </span>
+                      <span className="tabular-nums font-semibold text-[var(--text)]">
+                        {tooltipPoint.ipk.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between gap-4 border-t border-[var(--border)]/70 pt-1.5 text-[13px] text-[var(--text-muted)]">
+                      <span className="tabular-nums">{tooltipPoint.credits} SKS</span>
+                      <span className="tabular-nums">
+                        {tooltipPoint.courseCount} MK
+                      </span>
+                    </div>
+                  </motion.div>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>
 
             <svg
               viewBox={`0 0 ${svgWidth} ${svgHeight}`}
@@ -320,9 +434,18 @@ export function SemesterTrendChart({
                   sem.gradedCredits > 0 ? Math.max(barWidth * 0.85, rawHeight) : 0;
                 const finalBarY = chartBottom - barHeight;
                 const isSelected = sem.key === selectedSemesterKey;
-                const isActive = index === activeIndex;
+                const isInteracting = index === interactionIndex;
+                const isHighlighted = isSelected || isInteracting;
                 const barOpacity =
-                  hoveredIndex !== null && !isActive && !isSelected ? 0.72 : 1;
+                  interactionIndex !== null
+                    ? isHighlighted
+                      ? 1
+                      : 0.45
+                    : selectedIndex >= 0
+                      ? isSelected
+                        ? 1
+                        : 0.68
+                      : 1;
 
                 return (
                   <g
@@ -331,13 +454,43 @@ export function SemesterTrendChart({
                     tabIndex={0}
                     aria-pressed={isSelected}
                     aria-label={`${sem.fullLabel}: IPS ${sem.ips.toFixed(2)}, IPK ${sem.ipk.toFixed(2)}, ${sem.credits} SKS`}
-                    onMouseEnter={() => setHoveredIndex(index)}
-                    onMouseLeave={() => setHoveredIndex(null)}
-                    onClick={() =>
+                    onMouseEnter={(e) => {
+                      setHoveredIndex(index);
+                      updateCursorFromEvent(e.clientX, e.clientY);
+                    }}
+                    onMouseLeave={() =>
+                      setHoveredIndex((prev) => (prev === index ? null : prev))
+                    }
+                    onPointerDown={() => {
+                      isPointerDownRef.current = true;
+                    }}
+                    onFocus={(e) => {
+                      const pointerTriggered = isPointerDownRef.current;
+                      isPointerDownRef.current = false;
+                      if (
+                        !pointerTriggered ||
+                        e.currentTarget.matches(":focus-visible")
+                      ) {
+                        const container = plotContainerRef.current;
+                        if (container) {
+                          const rect = container.getBoundingClientRect();
+                          setPlotSize({
+                            width: rect.width,
+                            height: rect.height,
+                          });
+                        }
+                        setFocusedIndex(index);
+                      }
+                    }}
+                    onBlur={() =>
+                      setFocusedIndex((prev) => (prev === index ? null : prev))
+                    }
+                    onClick={() => {
+                      setTappedIndex((prev) => (prev === index ? null : index));
                       onSelectSemester(
                         selectedSemesterKey === sem.key ? "all" : sem.key
-                      )
-                    }
+                      );
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
@@ -386,8 +539,8 @@ export function SemesterTrendChart({
                         shouldReduceMotion
                           ? { duration: 0 }
                           : {
-                              duration: 0.45,
-                              delay: index * 0.04,
+                              duration: hasEnteredRef.current ? 0.16 : 0.45,
+                              delay: hasEnteredRef.current ? 0 : index * 0.04,
                               ease: [0.22, 1, 0.36, 1],
                             }
                       }
@@ -413,7 +566,7 @@ export function SemesterTrendChart({
                       textAnchor="middle"
                       className={cn(
                         "tabular-nums text-[12px] transition-[fill] duration-150 motion-reduce:transition-none",
-                        isSelected || isActive
+                        isHighlighted
                           ? "fill-[var(--text)] font-semibold"
                           : "fill-[var(--text-muted)] font-medium"
                       )}
@@ -430,7 +583,7 @@ export function SemesterTrendChart({
                       {sem.fullLabel.replace("20", "")}
                     </text>
 
-                    {isSelected || isActive ? (
+                    {isHighlighted ? (
                       <circle
                         cx={cx}
                         cy={chartBottom + 46}
@@ -466,7 +619,7 @@ export function SemesterTrendChart({
               {ipkPoints.map((pt, index) => {
                 const sem = semesters[index];
                 const isHighlighted =
-                  index === activeIndex || sem.key === selectedSemesterKey;
+                  index === interactionIndex || sem.key === selectedSemesterKey;
                 return (
                   <motion.circle
                     key={`node-${sem.key}`}
