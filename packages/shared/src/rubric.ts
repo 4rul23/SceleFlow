@@ -127,8 +127,8 @@ export const RUBRIC_PRESETS = {
         id: "matdis1-prequiz",
         name: "Pre-Class Quiz",
         category: "kuis",
-        weight: 20,
-        frequencyNote: "10x",
+        weight: 12,
+        frequencyNote: "12x",
         score: null,
         items: [],
       },
@@ -136,26 +136,8 @@ export const RUBRIC_PRESETS = {
         id: "matdis1-inclass",
         name: "Partisipasi & In/Post-Class Quiz",
         category: "partisipasi",
-        weight: 10,
-        frequencyNote: "12x",
-        score: null,
-        items: [],
-      },
-      {
-        id: "matdis1-refleksi",
-        name: "Refleksi Mingguan",
-        category: "partisipasi",
-        weight: 5,
-        frequencyNote: "Mingguan",
-        score: null,
-        items: [],
-      },
-      {
-        id: "matdis1-tugas",
-        name: "Tugas / PR",
-        category: "tugas",
-        weight: 15,
-        frequencyNote: "4x",
+        weight: 28,
+        frequencyNote: "7x",
         score: null,
         items: [],
       },
@@ -163,7 +145,7 @@ export const RUBRIC_PRESETS = {
         id: "matdis1-uts",
         name: "UTS",
         category: "uts",
-        weight: 25,
+        weight: 30,
         frequencyNote: "1x",
         score: null,
         items: [],
@@ -172,7 +154,7 @@ export const RUBRIC_PRESETS = {
         id: "matdis1-uas",
         name: "UAS",
         category: "uas",
-        weight: 25,
+        weight: 30,
         frequencyNote: "1x",
         score: null,
         items: [],
@@ -645,6 +627,46 @@ const NON_ASSESSMENT_LMS_MODULES = new Set([
   "resource",
 ]);
 
+const PRACTICE_OR_NOISE_TITLE_PATTERNS: ReadonlyArray<RegExp> = [
+  /\b(latihan|pemanasan|try\s*out|tryout|simulasi|mock|contoh|belajar\s+mandiri|exercise|practice)\b/i,
+  /from\s+slide/i,
+  /tito(\s+harland)?/i,
+  /\blab\s*0?\d+\s*[-\u2013\u2014]\s*[a-z]{3,}/i,
+  /\[kelas\s+[a-z]{1,2}\]/i,
+  /\bkelas\s+[a-h]\b.*\b(?:latihan|due)\b/i,
+  /\b(?:uts|uas)\s+(?:(?:gasal|genap)\s+)?202[0-5]\b/i,
+  /^quiz\s+[12]\s*[:\u2013\u2014-]\s*.*feb\s+2026/i,
+];
+
+function matchesPracticeTitlePattern(name: string): boolean {
+  return PRACTICE_OR_NOISE_TITLE_PATTERNS.some((pattern) =>
+    pattern.test(name)
+  );
+}
+
+/**
+ * Returns true for practice, ungraded module, section-specific, or past-year LMS noise items.
+ */
+export function isPracticeOrNonGradedItem(
+  name: string,
+  itemModule?: string | null
+): boolean {
+  const mod = (itemModule ?? "").trim().toLowerCase();
+  if (mod && NON_ASSESSMENT_LMS_MODULES.has(mod)) {
+    return true;
+  }
+  return matchesPracticeTitlePattern(name);
+}
+
+/**
+ * Returns true when a rubric component represents a single-sitting UTS or UAS exam.
+ */
+export function isSingleItemExamComponent(
+  component: Pick<CourseRubricComponent, "category">
+): boolean {
+  return component.category === "uts" || component.category === "uas";
+}
+
 function isUngradedLmsItem(item: LmsGradeItem): boolean {
   return item.score === null && item.percentage === null;
 }
@@ -668,27 +690,15 @@ export function filterMeaningfulLmsGradeItems(
   lmsGradeItems: ReadonlyArray<LmsGradeItem>
 ): LmsGradeItem[] {
   const filtered = lmsGradeItems.filter((item) => {
-    const ungraded = isUngradedLmsItem(item);
-    if (!ungraded) {
-      return true;
-    }
-
-    const mod = (item.itemModule ?? "").trim().toLowerCase();
-    if (NON_ASSESSMENT_LMS_MODULES.has(mod)) {
+    if (matchesPracticeTitlePattern(item.name)) {
       return false;
     }
 
-    const name = item.name;
-    if (
-      /\b(latihan|pemanasan|belajar\s+mandiri|tito\s+harland|kelas\s+[a-h]\b)/i.test(
-        name
-      ) ||
-      /\[kelas\s+[a-h]\]/i.test(name) ||
-      /lab\s*0?9\s*-\s*tito/i.test(name) ||
-      /from\s+slide/i.test(name) ||
-      /^quiz\s+[12]\s*:\s*.*feb\s+2026/i.test(name)
-    ) {
-      return false;
+    if (isUngradedLmsItem(item)) {
+      const mod = (item.itemModule ?? "").trim().toLowerCase();
+      if (NON_ASSESSMENT_LMS_MODULES.has(mod)) {
+        return false;
+      }
     }
 
     return true;
@@ -696,13 +706,13 @@ export function filterMeaningfulLmsGradeItems(
 
   const gradedStems = new Set<string>();
   for (const item of filtered) {
-    if (item.score !== null) {
+    if (!isUngradedLmsItem(item)) {
       gradedStems.add(normalizeGradeItemStem(item.name));
     }
   }
 
   return filtered.filter((item) => {
-    if (item.score !== null) {
+    if (!isUngradedLmsItem(item)) {
       return true;
     }
     const stem = normalizeGradeItemStem(item.name);
@@ -824,6 +834,50 @@ function extractLmsPct(item: LmsGradeItem): number | null {
   return null;
 }
 
+function resolveCombinedExamScore(
+  matched: ReadonlyArray<LmsGradeItem>,
+  fallbackScore: number | null
+): number | null {
+  const graded = matched.filter((item) => extractLmsPct(item) !== null);
+  if (graded.length === 0) {
+    return fallbackScore;
+  }
+  if (graded.length === 1) {
+    return extractLmsPct(graded[0]);
+  }
+
+  const withRawScores = graded.filter(
+    (item) =>
+      item.score !== null &&
+      Number.isFinite(item.score) &&
+      item.maxScore !== null &&
+      Number.isFinite(item.maxScore) &&
+      item.maxScore > 0
+  );
+  if (withRawScores.length === graded.length) {
+    const totalScore = withRawScores.reduce((acc, item) => acc + item.score!, 0);
+    const totalMax = withRawScores.reduce(
+      (acc, item) => acc + item.maxScore!,
+      0
+    );
+    if (totalMax > 0) {
+      return Number(
+        Math.max(0, Math.min(100, (totalScore / totalMax) * 100)).toFixed(2)
+      );
+    }
+  }
+
+  const pcts = graded
+    .map((item) => extractLmsPct(item))
+    .filter((pct): pct is number => pct !== null);
+  if (pcts.length === 0) {
+    return fallbackScore;
+  }
+  return Number(
+    (pcts.reduce((acc, pct) => acc + pct, 0) / pcts.length).toFixed(2)
+  );
+}
+
 export function hydrateRubricWithLmsItems(
   rubric: CourseRubric,
   lmsGradeItems: ReadonlyArray<LmsGradeItem>
@@ -839,6 +893,15 @@ export function hydrateRubricWithLmsItems(
     components: cloned.components.map((component) => {
       const planned = parsePlannedItemCount(component.frequencyNote);
       const matched = matchedMap[component.id] ?? [];
+
+      if (isSingleItemExamComponent(component)) {
+        return {
+          ...component,
+          frequencyNote: "1x",
+          items: [],
+          score: resolveCombinedExamScore(matched, component.score ?? null),
+        };
+      }
 
       if (matched.length >= 2 || (planned !== null && planned >= 2)) {
         const subItems: CourseRubricSubItem[] = matched

@@ -248,7 +248,7 @@ function LiveDateTime() {
   return (
     <div
       aria-label="Tanggal dan waktu saat ini"
-      className="hidden items-center gap-2 rounded-full bg-[var(--surface)] px-3.5 h-[42px] shadow-[0_1px_2px_rgba(17,18,22,0.04)] sm:inline-flex"
+      className="hidden items-center gap-2 rounded-full bg-[var(--surface)] px-3 min-[1400px]:px-3.5 h-[42px] shadow-[0_1px_2px_rgba(17,18,22,0.04)] xl:inline-flex"
     >
       <svg
         viewBox="0 0 20 20"
@@ -263,7 +263,7 @@ function LiveDateTime() {
         <circle cx="10" cy="10" r="7.5" />
         <path d="M10 6v4l2.5 1.5" />
       </svg>
-      <span className="text-[13px] font-medium text-[var(--text-muted)] whitespace-nowrap">
+      <span className="hidden min-[1400px]:inline text-[13px] font-medium text-[var(--text-muted)] whitespace-nowrap">
         {dateStr}
       </span>
       <span className="tabular-nums text-[13px] font-semibold text-[var(--text)] whitespace-nowrap">
@@ -560,7 +560,7 @@ function RootLayout() {
           <>
             <header className="relative z-20 mx-auto w-full max-w-[1440px] px-4 pt-4 pb-2 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between gap-2 sm:gap-3">
-            <div className="flex min-w-0 items-center gap-3 xl:gap-6">
+            <div className="flex shrink-0 items-center gap-2.5 xl:gap-4 min-[1400px]:gap-6">
               <Link
                 to="/"
                 className="inline-flex shrink-0 items-center rounded-full pr-0.5 transition-opacity duration-200 hover:opacity-90 sm:pr-1"
@@ -579,7 +579,7 @@ function RootLayout() {
                       key={item.to}
                       to={item.to}
                       className={cn(
-                        "relative inline-flex h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-[var(--surface)] px-3 xl:px-4 text-[13px] xl:text-[13.5px] transition-[color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                        "relative inline-flex h-[42px] shrink-0 items-center gap-1.5 xl:gap-2 whitespace-nowrap rounded-full bg-[var(--surface)] px-2.5 xl:px-3.5 min-[1400px]:px-4 text-[13px] transition-[color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
                         active
                           ? "font-semibold text-[var(--accent-fg)]"
                           : "font-medium text-[var(--text-muted)] shadow-[0_1px_2px_rgba(17,18,22,0.04)] hover:text-[var(--text)] hover:shadow-[0_4px_12px_rgba(17,18,22,0.06)]"
@@ -593,7 +593,7 @@ function RootLayout() {
                           className="absolute inset-0 rounded-full bg-[var(--accent)] shadow-[0_6px_16px_rgba(17,18,22,0.14)]"
                         />
                       ) : null}
-                      <span className="relative z-10 inline-flex items-center gap-2">
+                      <span className="relative z-10 inline-flex items-center gap-1.5 xl:gap-2">
                         {item.icon(
                           active
                             ? "text-[var(--accent-fg)]"
@@ -612,7 +612,7 @@ function RootLayout() {
                 <form
                   onSubmit={handleSearchSubmit}
                   role="search"
-                  className="flex h-[42px] w-40 items-center gap-2 rounded-full border border-transparent bg-[var(--surface)] px-3.5 shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand-primary)] xl:w-60"
+                  className="flex h-[42px] w-36 lg:w-40 xl:w-44 min-[1400px]:w-56 shrink items-center gap-2 rounded-full border border-transparent bg-[var(--surface)] px-3 xl:px-3.5 shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand-primary)]"
                 >
                   <svg
                     viewBox="0 0 20 20"
