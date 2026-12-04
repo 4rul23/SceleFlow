@@ -1,5 +1,5 @@
 import {
-  filterMeaningfulLmsGradeItems,
+  isPracticeOrNonGradedItem,
   type Assignment,
   type AssignmentStatus,
   type Course,
@@ -43,6 +43,7 @@ interface UnifiedLocalTask {
   lmsUrl: string | null;
   updatedAt: number;
   category: LocalTaskCategory;
+  itemModule: string | null;
   score: number | null;
   maxScore: number | null;
   percentage: number | null;
@@ -237,6 +238,201 @@ function getDeadlineUrgency(
   return null;
 }
 
+const NON_ASSESSMENT_LMS_MODULES = new Set([
+  "hvp",
+  "scorm",
+  "lesson",
+  "page",
+  "url",
+  "forum",
+  "resource",
+]);
+
+function normalizeGradebookStem(name: string): string {
+  const trimmed = name.replace(/\s+/g, " ").trim().toLowerCase();
+  const examPartMatch = /^(uts|uas)\s+bag\.?\s*([ab])\b/i.exec(trimmed);
+  if (examPartMatch) {
+    return `${examPartMatch[1]} bag ${examPartMatch[2]}`;
+  }
+  return trimmed
+    .replace(
+      /\s*[-\u2013\u2014]\s*(?:senin|selasa|rabu|kamis|jumat|sabtu|minggu)\b.*$/i,
+      ""
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function getAssignmentGradebookCandidates(
+  lmsGradeItems: ReadonlyArray<LmsGradeItem>
+): LmsGradeItem[] {
+  const assessmentItems = lmsGradeItems.filter((item) => {
+    const hasScore = item.score !== null || item.percentage !== null;
+    if (hasScore) return true;
+    const mod = (item.itemModule ?? "").trim().toLowerCase();
+    return !NON_ASSESSMENT_LMS_MODULES.has(mod);
+  });
+
+  const gradedStems = new Set<string>();
+  for (const item of assessmentItems) {
+    if (item.score !== null) {
+      gradedStems.add(normalizeGradebookStem(item.name));
+    }
+  }
+
+  return assessmentItems.filter((item) => {
+    if (item.score !== null) return true;
+    return !gradedStems.has(normalizeGradebookStem(item.name));
+  });
+}
+
+type ExamKind = "uts" | "uas";
+
+function detectExamKind(title: string): ExamKind | null {
+  if (/\b(?:uts|ujian\s+tengah(?:\s+semester)?)\b/i.test(title)) {
+    return "uts";
+  }
+  if (/\b(?:uas|ujian\s+akhir(?:\s+semester)?)\b/i.test(title)) {
+    return "uas";
+  }
+  return null;
+}
+
+function examCandidatePriority(task: UnifiedLocalTask): number {
+  let score = 0;
+  if (task.score !== null && Number.isFinite(task.score)) score += 1000;
+  if (!/submission\s*link/i.test(task.title)) score += 200;
+  if (task.status === "done") score += 100;
+  else if (task.status === "in_progress") score += 50;
+  if (task.kind === "assignment") score += 20;
+  if (task.dueAt !== null) score += 10;
+  return score;
+}
+
+function collapseExamDuplicatesPerCourse(
+  tasks: ReadonlyArray<UnifiedLocalTask>
+): UnifiedLocalTask[] {
+  const buckets = new Map<string, UnifiedLocalTask[]>();
+
+  for (const task of tasks) {
+    if (isPracticeOrNonGradedItem(task.title, task.itemModule)) continue;
+    const examKind = detectExamKind(task.title);
+    if (!examKind) continue;
+    const courseKey =
+      task.courseId ?? `name:${task.courseName.trim().toLowerCase()}`;
+    const bucketKey = `${courseKey}::${examKind}`;
+    const list = buckets.get(bucketKey);
+    if (list) {
+      list.push(task);
+    } else {
+      buckets.set(bucketKey, [task]);
+    }
+  }
+
+  const representativeByBucket = new Map<string, UnifiedLocalTask>();
+  for (const [bucketKey, candidates] of buckets.entries()) {
+    const sorted = [...candidates].sort((a, b) => {
+      const diff = examCandidatePriority(b) - examCandidatePriority(a);
+      if (diff !== 0) return diff;
+      return b.updatedAt - a.updatedAt;
+    });
+    const best = sorted[0];
+    if (!best) continue;
+
+    if (candidates.length === 1) {
+      representativeByBucket.set(bucketKey, best);
+      continue;
+    }
+
+    const examKind = bucketKey.endsWith("::uas") ? "uas" : "uts";
+    const cleanTitle =
+      examKind === "uts"
+        ? "Ujian Tengah Semester (UTS)"
+        : "Ujian Akhir Semester (UAS)";
+
+    const gradedParts = candidates.filter(
+      (item) =>
+        item.score !== null &&
+        Number.isFinite(item.score) &&
+        item.maxScore !== null &&
+        Number.isFinite(item.maxScore) &&
+        item.maxScore > 0 &&
+        !/submission\s*link/i.test(item.title)
+    );
+    const seenPartStems = new Set<string>();
+    const distinctGradedParts: UnifiedLocalTask[] = [];
+    for (const part of gradedParts) {
+      const stem = normalizeGradebookStem(part.title);
+      if (!seenPartStems.has(stem)) {
+        seenPartStems.add(stem);
+        distinctGradedParts.push(part);
+      }
+    }
+
+    let finalScore = best.score;
+    let finalMaxScore = best.maxScore;
+    let finalPercentage = best.percentage;
+    if (distinctGradedParts.length >= 2) {
+      const totalScore = distinctGradedParts.reduce(
+        (acc, item) => acc + item.score!,
+        0
+      );
+      const totalMax = distinctGradedParts.reduce(
+        (acc, item) => acc + item.maxScore!,
+        0
+      );
+      if (totalMax > 0) {
+        const pct = Number(
+          Math.max(0, Math.min(100, (totalScore / totalMax) * 100)).toFixed(2)
+        );
+        finalScore = pct;
+        finalMaxScore = 100;
+        finalPercentage = pct;
+      }
+    }
+
+    representativeByBucket.set(bucketKey, {
+      ...best,
+      title: cleanTitle,
+      score: finalScore,
+      maxScore: finalMaxScore,
+      percentage: finalPercentage,
+    });
+  }
+
+  const emittedBuckets = new Set<string>();
+  const result: UnifiedLocalTask[] = [];
+  for (const task of tasks) {
+    if (isPracticeOrNonGradedItem(task.title, task.itemModule)) {
+      result.push(task);
+      continue;
+    }
+    const examKind = detectExamKind(task.title);
+    if (!examKind) {
+      result.push(task);
+      continue;
+    }
+    const courseKey =
+      task.courseId ?? `name:${task.courseName.trim().toLowerCase()}`;
+    const bucketKey = `${courseKey}::${examKind}`;
+    if (emittedBuckets.has(bucketKey)) {
+      continue;
+    }
+    emittedBuckets.add(bucketKey);
+    result.push(representativeByBucket.get(bucketKey) ?? task);
+  }
+
+  return result;
+}
+
+function formatCoursePillLabel(rawName: string): string {
+  const cleaned = rawName
+    .replace(/\s*\(([A-Z](?:\s*,\s*[A-Z])*)\)\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || rawName.trim() || "Lainnya";
+}
+
 function normalizeTaskTitleKey(rawTitle: string): string {
   return rawTitle
     .toLowerCase()
@@ -295,6 +491,7 @@ function AssignmentsPage() {
   const [sortOrder, setSortOrder] = useState<AssignmentSortOrder>("oldest");
   const [viewMode, setViewMode] = useState<AssignmentViewMode>("list");
   const [selectedCourseId, setSelectedCourseId] = useState<string>("all");
+  const [includePractice, setIncludePractice] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
 
@@ -416,21 +613,38 @@ function AssignmentsPage() {
     ? DEMO_SEMESTER1_COURSES
     : activeLocalCourses;
 
-  const unifiedLocalTasks = useMemo<UnifiedLocalTask[]>(() => {
-    if (isPreview) return [];
+  const {
+    unifiedLocalTasks,
+    gradedLocalTasks,
+    practiceHiddenCount,
+  } = useMemo<{
+    unifiedLocalTasks: UnifiedLocalTask[];
+    gradedLocalTasks: UnifiedLocalTask[];
+    practiceHiddenCount: number;
+  }>(() => {
+    if (isPreview) {
+      return {
+        unifiedLocalTasks: [],
+        gradedLocalTasks: [],
+        practiceHiddenCount: 0,
+      };
+    }
 
     const rawAssignments = assignmentsQuery.data?.assignments ?? [];
     const courseById = new Map<string, Course>();
     const courseByName = new Map<string, Course>();
     const gradeMapByCourseId = new Map<string, Map<string, LmsGradeItem>>();
+    const gradebookCandidatesByCourseId = new Map<string, LmsGradeItem[]>();
 
     for (const course of activeLocalCourses) {
       courseById.set(course.id, course);
       courseByName.set(course.name.trim().toLowerCase(), course);
 
-      const meaningful = filterMeaningfulLmsGradeItems(course.lmsGradeItems);
+      const candidates = getAssignmentGradebookCandidates(course.lmsGradeItems);
+      gradebookCandidatesByCourseId.set(course.id, candidates);
+
       const itemMap = new Map<string, LmsGradeItem>();
-      for (const item of meaningful) {
+      for (const item of candidates) {
         const key = normalizeTaskTitleKey(item.name);
         if (!key) continue;
         const existing = itemMap.get(key);
@@ -474,6 +688,7 @@ function AssignmentsPage() {
           assignment.title,
           matchedGradeItem?.itemModule
         ),
+        itemModule: matchedGradeItem?.itemModule ?? null,
         score: matchedGradeItem?.score ?? null,
         maxScore: matchedGradeItem?.maxScore ?? null,
         percentage: matchedGradeItem?.percentage ?? null,
@@ -482,8 +697,8 @@ function AssignmentsPage() {
     }
 
     for (const course of activeLocalCourses) {
-      const meaningful = filterMeaningfulLmsGradeItems(course.lmsGradeItems);
-      meaningful.forEach((item, index) => {
+      const candidates = gradebookCandidatesByCourseId.get(course.id) ?? [];
+      candidates.forEach((item, index) => {
         const titleKey = normalizeTaskTitleKey(item.name);
         if (!titleKey) return;
         const dedupeKey = `${course.id}::${titleKey}`;
@@ -505,6 +720,7 @@ function AssignmentsPage() {
           lmsUrl: null,
           updatedAt: course.updatedAt + index,
           category: inferLocalTaskCategory(item.name, item.itemModule),
+          itemModule: item.itemModule ?? null,
           score: item.score,
           maxScore: item.maxScore,
           percentage: item.percentage,
@@ -513,8 +729,29 @@ function AssignmentsPage() {
       });
     }
 
-    return combined;
-  }, [activeLocalCourses, assignmentsQuery.data?.assignments, isPreview]);
+    let hiddenCount = 0;
+    const nonPractice: UnifiedLocalTask[] = [];
+    for (const task of combined) {
+      if (isPracticeOrNonGradedItem(task.title, task.itemModule)) {
+        hiddenCount += 1;
+      } else {
+        nonPractice.push(task);
+      }
+    }
+
+    const dedupedNonPractice = collapseExamDuplicatesPerCourse(nonPractice);
+
+    return {
+      unifiedLocalTasks: includePractice ? combined : dedupedNonPractice,
+      gradedLocalTasks: dedupedNonPractice,
+      practiceHiddenCount: hiddenCount,
+    };
+  }, [
+    activeLocalCourses,
+    assignmentsQuery.data?.assignments,
+    includePractice,
+    isPreview,
+  ]);
 
   const allTasks: ReadonlyArray<TaskRowItem> = isPreview
     ? demoAssignments
@@ -703,7 +940,7 @@ function AssignmentsPage() {
     let urgent = 0;
     let done = 0;
 
-    for (const task of unifiedLocalTasks) {
+    for (const task of gradedLocalTasks) {
       if (isTaskCompletedOrGraded(task)) {
         done += 1;
       } else {
@@ -714,11 +951,11 @@ function AssignmentsPage() {
       }
     }
 
-    const total = unifiedLocalTasks.length;
+    const total = gradedLocalTasks.length;
     const completionPct = total > 0 ? Math.round((done / total) * 100) : 0;
 
     return { active, urgent, done, total, completionPct };
-  }, [nowMs, unifiedLocalTasks]);
+  }, [gradedLocalTasks, nowMs]);
 
   const demoStats = useMemo(() => {
     let open = 0;
@@ -869,6 +1106,9 @@ function AssignmentsPage() {
     const demoItem = isDemoTask(task) ? task : null;
     const localItem = isDemoTask(task) ? null : task;
     const isGradebook = localItem?.kind === "gradebook";
+    const isPracticeItem =
+      localItem !== null &&
+      isPracticeOrNonGradedItem(localItem.title, localItem.itemModule);
     const isUnreleased = demoItem?.gradingState === "unreleased";
     const urgency =
       isUnreleased || isGradebook ? null : getDeadlineUrgency(task, nowMs);
@@ -905,15 +1145,15 @@ function AssignmentsPage() {
         className={cn(
           grouped
             ? "flex flex-col justify-between gap-3 px-5 py-3.5 sm:flex-row sm:items-center"
-            : "card-studio flex flex-col justify-between gap-4 p-4 sm:flex-row sm:items-center sm:px-5 sm:py-4",
+            : "card-studio flex flex-col justify-between gap-3.5 p-4 sm:flex-row sm:items-center sm:px-5 sm:py-4",
           isUrgent &&
             (grouped
-              ? "bg-[var(--danger)]/[0.03]"
+              ? "bg-[var(--danger)]/[0.04]"
               : "border border-[var(--danger)]/45")
         )}
       >
         <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <span
               aria-hidden="true"
               className={cn(
@@ -961,63 +1201,71 @@ function AssignmentsPage() {
             </TitleTag>
 
             {demoItem ? (
-              <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--text)]">
+              <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--text)]">
                 {demoItem.category}
               </span>
             ) : localItem ? (
               <>
-                <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--text)]">
+                <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--text)]">
                   {localItem.category}
                 </span>
                 <span
                   className={cn(
-                    "inline-flex items-center rounded-full px-2.5 py-0.5 text-[12px] font-medium",
+                    "inline-flex items-center rounded-full px-2.5 py-0.5 text-[11.5px] font-medium",
                     task.source === "lms"
                       ? "bg-[var(--brand-aura)] text-[var(--brand-tertiary)]"
-                      : "bg-[var(--surface-muted)] text-[var(--text)]/80"
+                      : "bg-[var(--surface-muted)] text-[var(--text-muted)]"
                   )}
                 >
                   {task.source === "lms" ? "SCELE" : "Manual"}
                 </span>
+                {isPracticeItem ? (
+                  <span className="inline-flex items-center rounded-full border border-dashed border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--text-muted)]">
+                    Latihan
+                  </span>
+                ) : null}
               </>
             ) : null}
 
             {demoItem?.gradingState === "graded" ? (
-              <span className="tabular-nums inline-flex items-center rounded-full border border-[var(--success)]/30 bg-[var(--success)]/12 px-2.5 py-0.5 text-[12px] font-semibold text-[var(--success)]">
+              <span className="tabular-nums inline-flex items-center rounded-full border border-[var(--success)]/30 bg-[var(--success)]/12 px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--success)]">
                 {demoScoreText}
               </span>
             ) : demoItem?.gradingState === "awaiting_grade" ? (
-              <span className="inline-flex items-center rounded-full border border-[var(--brand-primary)]/25 bg-[var(--brand-aura)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--brand-tertiary)]">
+              <span className="inline-flex items-center rounded-full border border-[var(--brand-primary)]/25 bg-[var(--brand-aura)] px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--brand-tertiary)]">
                 Dikumpulkan · Belum dinilai
               </span>
             ) : demoItem?.gradingState === "unreleased" ? (
-              <span className="inline-flex items-center rounded-full border border-dashed border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text)]/75">
+              <span className="inline-flex items-center rounded-full border border-dashed border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--text-muted)]">
                 Belum rilis
               </span>
             ) : localScoreText ? (
-              <span className="tabular-nums inline-flex items-center rounded-full border border-[var(--success)]/30 bg-[var(--success)]/12 px-2.5 py-0.5 text-[12px] font-semibold text-[var(--success)]">
+              <span className="tabular-nums inline-flex items-center rounded-full border border-[var(--success)]/30 bg-[var(--success)]/12 px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--success)]">
                 {localScoreText}
               </span>
             ) : isGradebook ? (
-              <span className="inline-flex items-center rounded-full border border-dashed border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text)]/75">
+              <span className="inline-flex items-center rounded-full border border-dashed border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--text-muted)]">
                 Belum dinilai
               </span>
             ) : urgency === "soon" ? (
-              <span className="tabular-nums inline-flex items-center rounded-full border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-2.5 py-0.5 text-[12px] font-semibold text-[var(--danger)]">
+              <span className="tabular-nums inline-flex items-center rounded-full border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--danger)]">
                 Tenggat &lt; 48 jam
               </span>
             ) : urgency === "overdue" ? (
-              <span className="inline-flex items-center rounded-full border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-2.5 py-0.5 text-[12px] font-semibold text-[var(--danger)]">
+              <span className="inline-flex items-center rounded-full border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--danger)]">
                 Terlewat
               </span>
             ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-[var(--text-muted)]">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-[var(--text-muted)]">
             {!grouped ? (
               <>
-                <span className="font-medium text-[var(--text)]/85">
-                  {task.courseName}
+                <span
+                  title={task.courseName}
+                  className="font-medium text-[var(--text)]"
+                >
+                  {formatCoursePillLabel(task.courseName)}
                 </span>
                 <span aria-hidden="true">·</span>
               </>
@@ -1026,7 +1274,7 @@ function AssignmentsPage() {
               <span>Sinkronisasi gradebook SCELE</span>
             ) : (demoItem && demoItem.gradingState === "unreleased") ||
               task.dueAt === null ? (
-              <span className="font-medium text-[var(--text)]/75">
+              <span className="font-medium text-[var(--text-muted)]">
                 Jadwal belum ada
               </span>
             ) : (
@@ -1046,7 +1294,7 @@ function AssignmentsPage() {
           {isGradebook ? (
             <Link
               to="/gpa"
-              className="inline-flex min-h-[38px] items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] px-3.5 text-[12.5px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
+              className="inline-flex min-h-[36px] items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] px-3.5 text-[12.5px] font-medium text-[var(--text)] transition-[background-color,border-color] duration-150 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
             >
               Lihat di /gpa
             </Link>
@@ -1066,7 +1314,7 @@ function AssignmentsPage() {
                       });
                     }
                   }}
-                  className="inline-flex min-h-[38px] cursor-pointer items-center justify-center rounded-full border border-[var(--brand-primary)]/30 bg-[var(--brand-aura)]/70 px-3.5 text-[13px] font-semibold text-[var(--brand-tertiary)] transition-[background-color,border-color] duration-150 hover:bg-[var(--brand-aura)] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
+                  className="inline-flex min-h-[36px] cursor-pointer items-center justify-center rounded-full border border-[var(--brand-primary)]/30 bg-[var(--brand-aura)]/75 px-3.5 text-[12.5px] font-semibold text-[var(--brand-tertiary)] transition-[background-color,border-color] duration-150 hover:bg-[var(--brand-aura)] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
                 >
                   Tandai selesai
                 </button>
@@ -1088,7 +1336,7 @@ function AssignmentsPage() {
                     });
                   }
                 }}
-                className="min-h-[38px] cursor-pointer rounded-full border border-[var(--border)] bg-[var(--bg)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--text)] transition-[border-color,background-color] duration-150 focus:border-[var(--brand-primary)] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
+                className="min-h-[36px] cursor-pointer rounded-full border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--text)] transition-[border-color,background-color] duration-150 focus:border-[var(--brand-primary)] disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
               >
                 <option value="todo">{LOCAL_STATUS_LABELS.todo}</option>
                 <option value="in_progress">
@@ -1108,7 +1356,7 @@ function AssignmentsPage() {
                   }
                 }}
                 aria-label={`Hapus tugas ${task.title}`}
-                className="inline-flex min-h-[38px] cursor-pointer items-center justify-center rounded-full border border-[var(--danger)]/35 bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--danger)] transition-[background-color,border-color] duration-150 hover:bg-[var(--danger)]/10 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
+                className="inline-flex min-h-[36px] cursor-pointer items-center justify-center rounded-full border border-[var(--danger)]/35 bg-[var(--surface)] px-3.5 text-[12.5px] font-medium text-[var(--danger)] transition-[background-color,border-color] duration-150 hover:bg-[var(--danger)]/10 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
               >
                 {isDeletePending ? "Menghapus..." : "Hapus"}
               </button>
@@ -1559,8 +1807,77 @@ function AssignmentsPage() {
           </section>
 
           <div className="flex flex-col gap-3">
+            {courseFilterOptions.length > 0 ? (
+              <div className="flex flex-col gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)] sm:flex-row sm:items-center sm:gap-3">
+                <span className="shrink-0 text-[12px] font-semibold tracking-[0.01em] text-[var(--text-muted)]">
+                  Pilih Matkul
+                </span>
+                <div
+                  role="group"
+                  aria-label="Pilih mata kuliah"
+                  className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={effectiveCourseFilter === "all"}
+                    onClick={() => setSelectedCourseId("all")}
+                    className={cn(
+                      "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-[background-color,border-color,color] duration-150 motion-reduce:transition-none",
+                      effectiveCourseFilter === "all"
+                        ? "border-[var(--brand-primary)]/45 bg-[var(--brand-aura)] font-semibold text-[var(--brand-tertiary)]"
+                        : "border-[var(--border)] bg-[var(--bg)] font-medium text-[var(--text-muted)] hover:border-[var(--brand-primary)]/30 hover:text-[var(--text)]"
+                    )}
+                  >
+                    <span>Semua Matkul</span>
+                    <span
+                      className={cn(
+                        "tabular-nums rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none",
+                        effectiveCourseFilter === "all"
+                          ? "bg-[var(--brand-primary)]/15 text-[var(--brand-tertiary)]"
+                          : "bg-[var(--surface-muted)] text-[var(--text-muted)]"
+                      )}
+                    >
+                      {allTasks.length}
+                    </span>
+                  </button>
+
+                  {courseFilterOptions.map((option) => {
+                    const isActive = effectiveCourseFilter === option.key;
+                    const shortLabel = formatCoursePillLabel(option.label);
+                    return (
+                      <button
+                        key={option.key}
+                        type="button"
+                        aria-pressed={isActive}
+                        title={option.label}
+                        onClick={() => setSelectedCourseId(option.key)}
+                        className={cn(
+                          "inline-flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-[background-color,border-color,color] duration-150 motion-reduce:transition-none",
+                          isActive
+                            ? "border-[var(--brand-primary)]/45 bg-[var(--brand-aura)] font-semibold text-[var(--brand-tertiary)]"
+                            : "border-[var(--border)] bg-[var(--bg)] font-medium text-[var(--text-muted)] hover:border-[var(--brand-primary)]/30 hover:text-[var(--text)]"
+                        )}
+                      >
+                        <span className="truncate">{shortLabel}</span>
+                        <span
+                          className={cn(
+                            "tabular-nums shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none",
+                            isActive
+                              ? "bg-[var(--brand-primary)]/15 text-[var(--brand-tertiary)]"
+                              : "bg-[var(--surface-muted)] text-[var(--text-muted)]"
+                          )}
+                        >
+                          {option.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <div
                   role="group"
                   aria-label={
@@ -1718,20 +2035,25 @@ function AssignmentsPage() {
                   })}
                 </div>
 
-                {courseFilterOptions.length > 0 ? (
-                  <select
-                    aria-label="Filter mata kuliah"
-                    value={effectiveCourseFilter}
-                    onChange={(e) => setSelectedCourseId(e.target.value)}
-                    className="h-10 w-full min-w-0 cursor-pointer truncate rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 text-[13px] font-medium text-[var(--text)] shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-[border-color] duration-150 focus:border-[var(--brand-primary)] motion-reduce:transition-none sm:w-auto sm:max-w-[230px]"
+                {!isPreview && practiceHiddenCount > 0 ? (
+                  <button
+                    type="button"
+                    aria-pressed={includePractice}
+                    title={
+                      includePractice
+                        ? "Sembunyikan item latihan dan non-nilai"
+                        : "Tampilkan item latihan dan non-nilai"
+                    }
+                    onClick={() => setIncludePractice((prev) => !prev)}
+                    className={cn(
+                      "tabular-nums inline-flex h-10 cursor-pointer items-center rounded-full border px-3.5 text-[12.5px] whitespace-nowrap shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-[background-color,border-color,color] duration-150 motion-reduce:transition-none",
+                      includePractice
+                        ? "border-[var(--brand-primary)]/45 bg-[var(--brand-aura)] font-semibold text-[var(--brand-tertiary)]"
+                        : "border-[var(--border)] bg-[var(--surface)] font-medium text-[var(--text-muted)] hover:border-[var(--brand-primary)]/30 hover:text-[var(--text)]"
+                    )}
                   >
-                    <option value="all">Semua Matkul</option>
-                    {courseFilterOptions.map((option) => (
-                      <option key={option.key} value={option.key}>
-                        {option.label} ({option.count})
-                      </option>
-                    ))}
-                  </select>
+                    Latihan ({practiceHiddenCount})
+                  </button>
                 ) : null}
 
                 {isPreview && (demoModified || hasActiveFilters) ? (
@@ -1745,8 +2067,8 @@ function AssignmentsPage() {
                 ) : null}
               </div>
 
-              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center lg:min-w-0">
-                <div className="relative min-w-0 flex-1 sm:w-[230px] sm:flex-none">
+              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center lg:ml-auto lg:min-w-0">
+                <div className="relative min-w-0 flex-1 sm:w-[220px] sm:flex-none">
                   <div className="flex h-10 items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-[border-color] duration-150 focus-within:border-[var(--brand-primary)] motion-reduce:transition-none">
                     <SearchIcon />
                     <input
@@ -1756,7 +2078,7 @@ function AssignmentsPage() {
                       onChange={(e) => setSearchQuery(e.target.value)}
                       aria-label="Cari tugas berdasarkan judul atau mata kuliah"
                       placeholder="Filter judul atau matkul..."
-                      className="w-full min-w-0 bg-transparent text-[14px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                      className="w-full min-w-0 bg-transparent text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
                     />
                     {searchQuery ? (
                       <button
@@ -1954,8 +2276,11 @@ function AssignmentsPage() {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/70 px-5 py-4">
                       <div className="min-w-0 flex flex-wrap items-center gap-2">
-                        <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-[var(--text)]">
-                          {group.label}
+                        <h2
+                          title={group.label}
+                          className="text-[16px] font-semibold tracking-[-0.02em] text-[var(--text)]"
+                        >
+                          {formatCoursePillLabel(group.label)}
                         </h2>
                         {group.code ? (
                           <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--text-muted)]">

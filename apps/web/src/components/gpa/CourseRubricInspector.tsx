@@ -1,9 +1,11 @@
 import {
   evaluateCourseRubric,
+  filterMeaningfulLmsGradeItems,
   generateDefaultSubItems,
   getComponentEffectiveEvaluation,
   getDefaultCourseRubric,
   hydrateRubricWithLmsItems,
+  isSingleItemExamComponent,
   LETTER_GRADES,
   parsePlannedItemCount,
   resolveEffectiveRubric,
@@ -200,6 +202,7 @@ export function CourseRubricInspector({
     course.numericScore !== null ? String(course.numericScore) : ""
   );
   const [sceleItemsOpen, setSceleItemsOpen] = useState(false);
+  const [showAllSceleItems, setShowAllSceleItems] = useState(false);
   const [expandedComponentIds, setExpandedComponentIds] = useState<
     Record<string, boolean>
   >({});
@@ -234,6 +237,7 @@ export function CourseRubricInspector({
         course.numericScore !== null ? String(course.numericScore) : ""
       );
       setSceleItemsOpen(false);
+      setShowAllSceleItems(false);
       setExpandedComponentIds({});
       return;
     }
@@ -322,9 +326,24 @@ export function CourseRubricInspector({
   ) {
     const nextRubric: CourseRubric = {
       ...draftRubric,
-      components: draftRubric.components.map((component) =>
-        component.id === componentId ? { ...component, ...patch } : component
-      ),
+      components: draftRubric.components.map((component) => {
+        if (component.id !== componentId) return component;
+        const next = { ...component, ...patch };
+        if (isSingleItemExamComponent(next) && (next.items?.length ?? 0) > 0) {
+          const preservedScore =
+            "score" in patch
+              ? next.score
+              : next.score !== null
+                ? next.score
+                : getComponentEffectiveEvaluation(component).averageScore;
+          return {
+            ...next,
+            score: preservedScore,
+            items: [],
+          };
+        }
+        return next;
+      }),
     };
     commitRubric(nextRubric, { immediate });
   }
@@ -337,6 +356,7 @@ export function CourseRubricInspector({
   }
 
   function handleExpandSubItems(component: CourseRubricComponent) {
+    if (isSingleItemExamComponent(component)) return;
     const existingItems = component.items ?? [];
     if (existingItems.length === 0) {
       const plannedCount = parsePlannedItemCount(component.frequencyNote) ?? 5;
@@ -507,8 +527,18 @@ export function CourseRubricInspector({
     commitRubric(nextRubric, { immediate: true });
   }
 
+  const meaningfulSceleItems = useMemo(
+    () => filterMeaningfulLmsGradeItems(course.lmsGradeItems),
+    [course.lmsGradeItems]
+  );
+  const hiddenSceleCount =
+    course.lmsGradeItems.length - meaningfulSceleItems.length;
+  const displayedSceleItems = showAllSceleItems
+    ? course.lmsGradeItems
+    : meaningfulSceleItems;
+
   const multiItemComponents = draftRubric.components.filter(
-    (c) => (c.items?.length ?? 0) > 0
+    (c) => !isSingleItemExamComponent(c) && (c.items?.length ?? 0) > 0
   );
   const hasMultiItemComponents = multiItemComponents.length > 0;
   const allMultiExpanded =
@@ -1016,11 +1046,18 @@ export function CourseRubricInspector({
 
             <div className="divide-y divide-[var(--border)]/70">
               {draftRubric.components.map((component) => {
+                const isSingleExam = isSingleItemExamComponent(component);
                 const compEval = getComponentEffectiveEvaluation(component);
-                const subItems = component.items ?? [];
+                const hasSubItems = !isSingleExam && compEval.hasSubItems;
+                const subItems = isSingleExam ? [] : (component.items ?? []);
                 const isExpanded =
-                  compEval.hasSubItems &&
-                  Boolean(expandedComponentIds[component.id]);
+                  hasSubItems && Boolean(expandedComponentIds[component.id]);
+                const effectiveSingleScore =
+                  component.score !== null
+                    ? component.score
+                    : isSingleExam
+                      ? compEval.averageScore
+                      : null;
 
                 const handleNameChange = (value: string) =>
                   handleComponentPatch(component.id, {
@@ -1044,19 +1081,25 @@ export function CourseRubricInspector({
 
                 const handleScoreChange = (value: string) => {
                   if (value.trim() === "") {
-                    handleComponentPatch(component.id, { score: null });
+                    handleComponentPatch(
+                      component.id,
+                      isSingleExam ? { score: null, items: [] } : { score: null }
+                    );
                     return;
                   }
                   const parsed = Number(value);
                   if (!Number.isNaN(parsed)) {
                     const clamped = Math.max(0, Math.min(100, parsed));
-                    handleComponentPatch(component.id, {
-                      score: clamped,
-                    });
+                    handleComponentPatch(
+                      component.id,
+                      isSingleExam
+                        ? { score: clamped, items: [] }
+                        : { score: clamped }
+                    );
                   }
                 };
 
-                const subItemToggleTrigger = compEval.hasSubItems ? (
+                const subItemToggleTrigger = isSingleExam ? null : hasSubItems ? (
                   <button
                     type="button"
                     aria-expanded={isExpanded}
@@ -1126,7 +1169,7 @@ export function CourseRubricInspector({
                         className="tabular-nums min-h-[36px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/70 px-2.5 text-right text-[13px] font-medium text-[var(--text)] transition-[border-color] duration-150 focus:border-[var(--brand-primary)] motion-reduce:transition-none"
                       />
 
-                      {compEval.hasSubItems ? (
+                      {hasSubItems ? (
                         <button
                           type="button"
                           aria-expanded={isExpanded}
@@ -1159,7 +1202,9 @@ export function CourseRubricInspector({
                           placeholder="Belum"
                           aria-label={`Nilai ${component.name}`}
                           value={
-                            component.score === null ? "" : component.score
+                            effectiveSingleScore === null
+                              ? ""
+                              : effectiveSingleScore
                           }
                           onChange={(e) => handleScoreChange(e.target.value)}
                           onBlur={() => onFlushPendingSave(course.id)}
@@ -1247,7 +1292,7 @@ export function CourseRubricInspector({
                           <div className="text-[11px] font-medium text-[var(--text-muted)]">
                             Nilai (0-100)
                           </div>
-                          {compEval.hasSubItems ? (
+                          {hasSubItems ? (
                             <button
                               type="button"
                               aria-expanded={isExpanded}
@@ -1280,7 +1325,9 @@ export function CourseRubricInspector({
                               placeholder="Belum"
                               aria-label={`Nilai ${component.name}`}
                               value={
-                                component.score === null ? "" : component.score
+                                effectiveSingleScore === null
+                                  ? ""
+                                  : effectiveSingleScore
                               }
                               onChange={(e) =>
                                 handleScoreChange(e.target.value)
@@ -1516,8 +1563,13 @@ export function CourseRubricInspector({
             onClick={() => setSceleItemsOpen((prev) => !prev)}
             className="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-[13px] font-semibold text-[var(--text)] transition-[color] duration-150 hover:text-[var(--brand-primary)] motion-reduce:transition-none"
           >
-            <span className="tabular-nums">
-              Rincian Nilai SCELE ({course.lmsGradeItems.length})
+            <span className="tabular-nums flex flex-wrap items-center gap-2">
+              <span>Rincian Nilai SCELE ({meaningfulSceleItems.length})</span>
+              {hiddenSceleCount > 0 ? (
+                <span className="rounded-full bg-[var(--surface-muted)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-muted)]">
+                  · {hiddenSceleCount} latihan disembunyikan
+                </span>
+              ) : null}
             </span>
             <ChevronDownIcon open={sceleItemsOpen} />
           </button>
@@ -1543,46 +1595,66 @@ export function CourseRubricInspector({
                 }
                 className="overflow-hidden"
               >
-                <div className="mt-3 divide-y divide-[var(--border)]/70 rounded-xl bg-[var(--surface-muted)]/45">
-                  {course.lmsGradeItems.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[12.5px]"
-                    >
-                      <div className="min-w-0">
-                        <span className="font-medium text-[var(--text)]">
-                          {item.name}
-                        </span>
-                        {item.itemModule ? (
-                          <span className="ml-2 text-[11.5px] text-[var(--text-muted)]">
-                            {item.itemModule}
+                {displayedSceleItems.length > 0 ? (
+                  <div className="mt-3 divide-y divide-[var(--border)]/70 rounded-xl bg-[var(--surface-muted)]/45">
+                    {displayedSceleItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[12.5px]"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-medium text-[var(--text)]">
+                            {item.name}
                           </span>
-                        ) : null}
-                      </div>
-                      <div className="tabular-nums shrink-0 font-semibold text-[var(--text)]">
-                        {item.score !== null ? (
-                          <>
-                            <span>
-                              {item.score}
-                              {item.maxScore !== null
-                                ? ` / ${item.maxScore}`
-                                : ""}
+                          {item.itemModule ? (
+                            <span className="ml-2 text-[11.5px] text-[var(--text-muted)]">
+                              {item.itemModule}
                             </span>
-                            {item.percentage !== null ? (
-                              <span className="ml-1.5 text-[var(--brand-tertiary)]">
-                                ({item.percentage.toFixed(1)}%)
+                          ) : null}
+                        </div>
+                        <div className="tabular-nums shrink-0 font-semibold text-[var(--text)]">
+                          {item.score !== null ? (
+                            <>
+                              <span>
+                                {item.score}
+                                {item.maxScore !== null
+                                  ? ` / ${item.maxScore}`
+                                  : ""}
                               </span>
-                            ) : null}
-                          </>
-                        ) : (
-                          <span className="font-normal text-[var(--text-muted)]">
-                            Belum dinilai
-                          </span>
-                        )}
+                              {item.percentage !== null ? (
+                                <span className="ml-1.5 text-[var(--brand-tertiary)]">
+                                  ({item.percentage.toFixed(1)}%)
+                                </span>
+                              ) : null}
+                            </>
+                          ) : (
+                            <span className="font-normal text-[var(--text-muted)]">
+                              Belum dinilai
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-3 rounded-xl bg-[var(--surface-muted)]/45 px-3 py-2.5 text-[12.5px] text-[var(--text-muted)]">
+                    Belum ada komponen nilai utama di SCELE.
+                  </p>
+                )}
+
+                {hiddenSceleCount > 0 ? (
+                  <div className="mt-2.5 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllSceleItems((prev) => !prev)}
+                      className="inline-flex min-h-[30px] cursor-pointer items-center rounded-full px-3 text-[12px] font-medium text-[var(--text-muted)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)] hover:text-[var(--text)] motion-reduce:transition-none"
+                    >
+                      {showAllSceleItems
+                        ? "Sembunyikan item latihan"
+                        : `Tampilkan ${hiddenSceleCount} latihan & item non-nilai`}
+                    </button>
+                  </div>
+                ) : null}
               </motion.div>
             ) : null}
           </AnimatePresence>
