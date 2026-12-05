@@ -18,7 +18,7 @@ import {
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-type NavRoute = "/" | "/all-time" | "/assignments" | "/gpa";
+type NavRoute = "/" | "/all-time" | "/assignments" | "/gpa" | "/curriculum";
 
 interface NavItem {
   to: NavRoute;
@@ -181,7 +181,37 @@ const NAV_ITEMS: NavItem[] = [
       </svg>
     ),
   },
+  {
+    to: "/curriculum",
+    label: "Kurikulum",
+    icon: (className) => (
+      <svg
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={cn("h-[17px] w-[17px] shrink-0", className)}
+      >
+        <path d="M6.25 10h2.25c1.5 0 2-4.5 3.75-4.5h1.5" />
+        <path d="M6.25 10h2.25c1.5 0 2 4.5 3.75 4.5h1.5" />
+        <circle cx="4.25" cy="10" r="2" />
+        <circle cx="15.75" cy="5.5" r="2" />
+        <circle cx="15.75" cy="14.5" r="2" />
+      </svg>
+    ),
+  },
 ];
+
+const CURRICULUM_SEARCH_ENTRY: SearchEntry = {
+  id: "quick-curriculum",
+  title: "Kurikulum Fasilkom (Ilkom & SI)",
+  subtitle: "Cek prasyarat, matkul bisa disodok, dan rencana SKS",
+  category: "Kurikulum",
+  to: "/curriculum",
+};
 
 function ThemeIcon({ darkMode }: { darkMode: boolean }) {
   if (darkMode) {
@@ -248,7 +278,7 @@ function LiveDateTime() {
   return (
     <div
       aria-label="Tanggal dan waktu saat ini"
-      className="hidden items-center gap-2 rounded-full bg-[var(--surface)] px-3 min-[1400px]:px-3.5 h-[42px] shadow-[0_1px_2px_rgba(17,18,22,0.04)] xl:inline-flex"
+      className="hidden h-[42px] items-center gap-2 rounded-full bg-[var(--surface)] px-3 shadow-[0_1px_2px_rgba(17,18,22,0.04)] min-[1360px]:inline-flex"
     >
       <svg
         viewBox="0 0 20 20"
@@ -263,10 +293,10 @@ function LiveDateTime() {
         <circle cx="10" cy="10" r="7.5" />
         <path d="M10 6v4l2.5 1.5" />
       </svg>
-      <span className="hidden min-[1400px]:inline text-[13px] font-medium text-[var(--text-muted)] whitespace-nowrap">
+      <span className="hidden whitespace-nowrap text-[13px] font-medium text-[var(--text-muted)] min-[1440px]:inline">
         {dateStr}
       </span>
-      <span className="tabular-nums text-[13px] font-semibold text-[var(--text)] whitespace-nowrap">
+      <span className="tabular-nums whitespace-nowrap text-[13px] font-semibold text-[var(--text)]">
         {timeStr}
       </span>
     </div>
@@ -463,10 +493,10 @@ function RootLayout() {
     }
 
     const base: ReadonlyArray<SearchEntry> = authUser
-      ? liveEntries
+      ? [...liveEntries, CURRICULUM_SEARCH_ENTRY]
       : liveEntries.length > 0
-        ? liveEntries
-        : DEMO_SEMESTER1_SEARCH_ENTRIES;
+        ? [...liveEntries, CURRICULUM_SEARCH_ENTRY]
+        : [...DEMO_SEMESTER1_SEARCH_ENTRIES, CURRICULUM_SEARCH_ENTRY];
 
     const trimmed = searchQuery.trim().toLowerCase();
     if (!trimmed) {
@@ -560,12 +590,12 @@ function RootLayout() {
           <>
             <header className="relative z-20 mx-auto w-full max-w-[1440px] px-4 pt-4 pb-2 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between gap-2 sm:gap-3">
-            <div className="flex shrink-0 items-center gap-2.5 xl:gap-4 min-[1400px]:gap-6">
+            <div className="flex shrink-0 items-center gap-2 xl:gap-3.5 min-[1440px]:gap-5">
               <Link
                 to="/"
                 className="inline-flex shrink-0 items-center rounded-full pr-0.5 transition-opacity duration-200 hover:opacity-90 sm:pr-1"
               >
-                <SceleFlowLogo className="gap-2 sm:gap-2.5 [&>span]:text-[18.5px] sm:[&>span]:text-[21px]" />
+                <SceleFlowLogo className="gap-2 sm:gap-2.5 [&>span]:text-[18.5px] sm:[&>span]:text-[21px] lg:[&>span]:hidden min-[1180px]:[&>span]:inline" />
               </Link>
 
               <nav
@@ -579,7 +609,7 @@ function RootLayout() {
                       key={item.to}
                       to={item.to}
                       className={cn(
-                        "relative inline-flex h-[42px] shrink-0 items-center gap-1.5 xl:gap-2 whitespace-nowrap rounded-full bg-[var(--surface)] px-2.5 xl:px-3.5 min-[1400px]:px-4 text-[13px] transition-[color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                        "relative inline-flex h-[42px] shrink-0 items-center gap-1 xl:gap-1.5 whitespace-nowrap rounded-full bg-[var(--surface)] px-2.5 xl:px-3 min-[1440px]:px-3.5 text-[12.5px] xl:text-[13px] transition-[color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
                         active
                           ? "font-semibold text-[var(--accent-fg)]"
                           : "font-medium text-[var(--text-muted)] shadow-[0_1px_2px_rgba(17,18,22,0.04)] hover:text-[var(--text)] hover:shadow-[0_4px_12px_rgba(17,18,22,0.06)]"
@@ -593,7 +623,7 @@ function RootLayout() {
                           className="absolute inset-0 rounded-full bg-[var(--accent)] shadow-[0_6px_16px_rgba(17,18,22,0.14)]"
                         />
                       ) : null}
-                      <span className="relative z-10 inline-flex items-center gap-1.5 xl:gap-2">
+                      <span className="relative z-10 inline-flex items-center gap-1 xl:gap-1.5">
                         {item.icon(
                           active
                             ? "text-[var(--accent-fg)]"
@@ -612,7 +642,7 @@ function RootLayout() {
                 <form
                   onSubmit={handleSearchSubmit}
                   role="search"
-                  className="flex h-[42px] w-36 lg:w-40 xl:w-44 min-[1400px]:w-56 shrink items-center gap-2 rounded-full border border-transparent bg-[var(--surface)] px-3 xl:px-3.5 shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand-primary)]"
+                  className="flex h-[42px] w-32 xl:w-40 min-[1440px]:w-48 shrink items-center gap-2 rounded-full border border-transparent bg-[var(--surface)] px-3 xl:px-3.5 shadow-[0_1px_2px_rgba(17,18,22,0.04)] transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand-primary)]"
                 >
                   <svg
                     viewBox="0 0 20 20"
@@ -938,6 +968,25 @@ function RootLayout() {
                             className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13.5px] font-medium text-[var(--text)] transition-colors duration-150 hover:bg-[var(--surface-muted)]"
                           >
                             <span>Nilai &amp; IPK</span>
+                            <svg
+                              viewBox="0 0 16 16"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.75"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                              className="h-3.5 w-3.5 text-[var(--text-muted)]"
+                            >
+                              <path d="M5 11L11 5M6 5h5v5" />
+                            </svg>
+                          </Link>
+                          <Link
+                            to="/curriculum"
+                            onClick={() => setProfileOpen(false)}
+                            className="flex items-center justify-between rounded-2xl px-3 py-2 text-[13.5px] font-medium text-[var(--text)] transition-colors duration-150 hover:bg-[var(--surface-muted)]"
+                          >
+                            <span>Kurikulum</span>
                             <svg
                               viewBox="0 0 16 16"
                               fill="none"
