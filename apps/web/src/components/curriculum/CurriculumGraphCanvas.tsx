@@ -432,10 +432,8 @@ const NODE_STATUS_CLASSES: Record<CurriculumCourseStatus, string> = {
     "border-[var(--success)]/35 border-l-[var(--success)] bg-[var(--success)]/[0.06] hover:bg-[var(--success)]/[0.11] dark:bg-[var(--success)]/[0.11] dark:hover:bg-[var(--success)]/[0.16]",
   taking:
     "border-[var(--brand-primary)]/45 border-l-[var(--brand-primary)] bg-[var(--brand-aura)]/55 hover:bg-[var(--brand-aura)]/75 dark:bg-[var(--brand-aura)]/60 dark:hover:bg-[var(--brand-aura)]/80",
-  sodok_now:
-    "border-[var(--brand-primary)]/35 border-l-[var(--brand-primary)] bg-[var(--surface)] hover:bg-[var(--brand-aura)]/35",
-  sodok_next:
-    "border-dashed border-[var(--brand-secondary)]/55 [border-left-style:solid] border-l-[var(--brand-secondary)] bg-[var(--surface)] hover:bg-[var(--brand-aura)]/20",
+  sodok:
+    "border-[var(--brand-secondary)]/45 border-l-[var(--brand-secondary)] bg-[var(--surface)] hover:bg-[var(--brand-aura)]/25",
   available:
     "border-[var(--border)] border-l-[var(--text-muted)]/60 bg-[var(--surface)] hover:bg-[var(--surface-muted)]/60",
   locked:
@@ -450,6 +448,13 @@ function getNodeMetaLine(
     status,
     matchedAccountCourse,
     isPlannedSodok,
+    isNextSemesterCompulsory,
+    isDeferredCompulsory,
+    isSodokBlockedSem6Plus,
+    offeredTerm,
+    blockedByTermParity,
+    atRiskPrereqIds,
+    failedPrereqIds,
     missingMinCredits,
     missingMinSemester,
     missingPrereqIds,
@@ -470,30 +475,56 @@ function getNodeMetaLine(
         text: `${sksPrefix} · Diambil`,
         className: "text-[var(--brand-primary)] font-medium",
       };
-    case "sodok_now":
+    case "sodok": {
+      if (isPlannedSodok) {
+        return {
+          text: `${sksPrefix} · Direncanakan`,
+          className: "text-[var(--brand-primary)] font-medium",
+        };
+      }
+      if (atRiskPrereqIds.length > 0) {
+        return {
+          text: `${sksPrefix} · Sodok (prasyarat D)`,
+          className: "text-amber-600 dark:text-amber-400 font-medium",
+        };
+      }
       return {
-        text: isPlannedSodok
-          ? `${sksPrefix} · Direncanakan`
-          : `${sksPrefix} · Bisa disodok`,
-        className: "text-[var(--brand-primary)] font-medium",
-      };
-    case "sodok_next":
-      return {
-        text: isPlannedSodok
-          ? `${sksPrefix} · Direncanakan`
-          : `${sksPrefix} · Sem depan`,
+        text: `${sksPrefix} · Bisa disodok`,
         className: "text-[var(--brand-secondary)] font-medium",
       };
+    }
     case "available":
+      if (isNextSemesterCompulsory) {
+        return {
+          text: `${sksPrefix} · ${isDeferredCompulsory ? "Ditunda (simulasi)" : "Wajib sem depan"}`,
+          className: isDeferredCompulsory
+            ? "text-amber-600 dark:text-amber-400 font-medium"
+            : "text-[var(--text-muted)]",
+        };
+      }
       return {
-        text: isPlannedSodok
-          ? `${sksPrefix} · Direncanakan`
-          : `${sksPrefix} · Tersedia`,
-        className: isPlannedSodok
-          ? "text-[var(--brand-primary)] font-medium"
-          : "text-[var(--text-muted)]",
+        text: `${sksPrefix} · Tersedia`,
+        className: "text-[var(--text-muted)]",
       };
     case "locked": {
+      if (isSodokBlockedSem6Plus) {
+        return {
+          text: `${sksPrefix} · Mulai Sem ${course.recommendedSemester}`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
+      if (blockedByTermParity) {
+        return {
+          text: `${sksPrefix} · Hanya ${offeredTerm === "odd" ? "Gasal" : "Genap"}`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
+      if (failedPrereqIds.length > 0) {
+        return {
+          text: `${sksPrefix} · Ulang prasyarat D/E`,
+          className: "text-[var(--danger)] font-medium",
+        };
+      }
       if (missingPrereqIds.length === 0 && missingSoftPrereqIds.length === 0) {
         if (missingMinCredits > 0 && course.minCredits) {
           return {

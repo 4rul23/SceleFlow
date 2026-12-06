@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 
 export interface CurriculumCardProps {
   item: EvaluatedCurriculumCourse;
+  currentSemester?: number;
   selected: boolean;
   highlightedRelation: "self" | "prereq" | "unlock" | null;
   dimmed: boolean;
@@ -37,7 +38,19 @@ function getStatusLine(
   missingPrereqShortNames: string[],
   missingSoftPrereqShortNames: string[]
 ): { text: string; className: string } {
-  const { course, status, missingMinCredits, missingMinSemester } = item;
+  const {
+    course,
+    status,
+    missingMinCredits,
+    missingMinSemester,
+    isNextSemesterCompulsory,
+    isDeferredCompulsory,
+    isSodokBlockedSem6Plus,
+    offeredTerm,
+    blockedByTermParity,
+    atRiskPrereqIds,
+    failedPrereqIds,
+  } = item;
 
   switch (status) {
     case "completed":
@@ -50,22 +63,51 @@ function getStatusLine(
         text: `${course.code} · Sedang diambil`,
         className: "text-[var(--brand-primary)] font-medium",
       };
-    case "sodok_now":
-      return {
-        text: `${course.code} · Bisa disodok`,
-        className: "text-[var(--brand-primary)] font-medium",
-      };
-    case "sodok_next":
-      return {
-        text: `${course.code} · Buka sem depan`,
-        className: "text-[var(--brand-secondary)] font-medium",
-      };
+    case "sodok":
+      return atRiskPrereqIds.length > 0
+        ? {
+            text: `${course.code} · Sodok (prasyarat D)`,
+            className: "text-amber-600 dark:text-amber-400 font-medium",
+          }
+        : {
+            text: `${course.code} · Bisa disodok`,
+            className: "text-[var(--brand-secondary)] font-medium",
+          };
     case "available":
+      if (isNextSemesterCompulsory) {
+        return {
+          text: `${course.code} · ${isDeferredCompulsory ? "Ditunda (simulasi)" : "Wajib sem depan"}`,
+          className: isDeferredCompulsory
+            ? "text-amber-600 dark:text-amber-400 font-medium"
+            : "text-[var(--text-muted)]",
+        };
+      }
       return {
-        text: `${course.code} · Prasyarat aman`,
+        text: `${course.code} · Tersedia`,
         className: "text-[var(--text-muted)]",
       };
     case "locked": {
+      if (isSodokBlockedSem6Plus) {
+        return {
+          text:
+            missingMinCredits > 0 && course.minCredits
+              ? `${course.code} · Tidak bisa disodok (Sem ${course.recommendedSemester}+, Min ${course.minCredits} SKS)`
+              : `${course.code} · Tidak bisa disodok (Sem ${course.recommendedSemester}+)`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
+      if (blockedByTermParity) {
+        return {
+          text: `${course.code} · Hanya ${offeredTerm === "odd" ? "Gasal" : "Genap"}`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
+      if (failedPrereqIds.length > 0) {
+        return {
+          text: `${course.code} · Prasyarat D/E belum lulus`,
+          className: "text-[var(--danger)] font-medium",
+        };
+      }
       if (
         missingPrereqShortNames.length > 0 &&
         missingSoftPrereqShortNames.length > 0
@@ -199,10 +241,8 @@ const STATUS_SURFACE_CLASSES: Record<CurriculumCourseStatus, string> = {
     "border-[var(--border)] border-l-[var(--success)] bg-[var(--success)]/[0.04]",
   taking:
     "border-[var(--brand-primary)]/35 border-l-[var(--brand-primary)] bg-[var(--brand-aura)]/35",
-  sodok_now:
-    "border-[var(--brand-primary)]/30 border-l-[var(--brand-primary)] bg-[var(--surface)] hover:bg-[var(--brand-aura)]/20",
-  sodok_next:
-    "border-dashed border-[var(--border)] border-l-[var(--brand-secondary)] bg-[var(--surface)] hover:bg-[var(--surface-muted)]/35",
+  sodok:
+    "border-[var(--brand-secondary)]/45 border-l-[var(--brand-secondary)] bg-[var(--surface)] hover:bg-[var(--brand-aura)]/25",
   available:
     "border-[var(--border)] border-l-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)]/35",
   locked:
