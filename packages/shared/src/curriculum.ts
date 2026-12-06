@@ -11,10 +11,11 @@ export type CurriculumCategory =
 export type CurriculumCourseStatus =
   | "completed"
   | "taking"
-  | "sodok_now"
-  | "sodok_next"
+  | "sodok"
   | "available"
   | "locked";
+
+export type OfferedTerm = "both" | "odd" | "even";
 
 export interface CurriculumCourse {
   id: string;
@@ -41,18 +42,28 @@ export interface CurriculumProgramCatalog {
   courses: CurriculumCourse[];
 }
 
+export const NO_SODOK_MIN_SEMESTER = 6;
+
 export interface EvaluatedCurriculumCourse {
   course: CurriculumCourse;
   status: CurriculumCourseStatus;
   matchedAccountCourse: Course | null;
   isManuallyCompleted: boolean;
   isPlannedSodok: boolean;
+  isNextSemesterCompulsory: boolean;
+  isSodokBlockedSem6Plus: boolean;
+  offeredTerm: OfferedTerm;
+  blockedByTermParity: boolean;
   metPrereqIds: string[];
   takingPrereqIds: string[];
   missingPrereqIds: string[];
   metSoftPrereqIds: string[];
   takingSoftPrereqIds: string[];
   missingSoftPrereqIds: string[];
+  atRiskPrereqIds: string[];
+  failedPrereqIds: string[];
+  isDeferredCompulsory: boolean;
+  hasTakingPrereq: boolean;
   missingMinCredits: number;
   missingMinSemester: boolean;
   unlocksIds: string[];
@@ -61,16 +72,19 @@ export interface EvaluatedCurriculumCourse {
 export interface CurriculumEvaluationSummary {
   programKey: FasilkomProgramKey;
   currentSemester: number;
+  targetSemester: number;
   targetCredits: number;
   completedCredits: number;
   takingCredits: number;
   plannedSodokCredits: number;
+  nextSemesterCompulsoryCredits: number;
+  deferredCompulsoryCredits: number;
+  totalNextSemesterPlannedCredits: number;
   totalActiveOrCompletedCredits: number;
   remainingCredits: number;
   completedCount: number;
   takingCount: number;
-  sodokNowCount: number;
-  sodokNextCount: number;
+  sodokCount: number;
   availableCount: number;
   lockedCount: number;
   plannedSodokCount: number;
@@ -93,6 +107,7 @@ export interface EvaluateCurriculumOptions {
   currentSemester?: number;
   manualCompletedIds?: ReadonlySet<string> | ReadonlyArray<string>;
   plannedSodokIds?: ReadonlySet<string> | ReadonlyArray<string>;
+  deferredCompulsoryIds?: ReadonlySet<string> | ReadonlyArray<string>;
 }
 
 export interface CurriculumDependencyGraph {
@@ -2920,6 +2935,71 @@ export function getMaxSksFromIps(ips: number | null): number {
   return 12;
 }
 
+const PASSING_LETTER_GRADES = new Set([
+  "A",
+  "A-",
+  "B+",
+  "B",
+  "B-",
+  "C+",
+  "C",
+]);
+
+const FAILED_LETTER_GRADES = new Set(["D", "E"]);
+
+function normalizeLetterGrade(
+  letterGrade: string | null | undefined
+): string {
+  return (letterGrade ?? "").trim().toUpperCase();
+}
+
+export function isPassingLetterGrade(
+  letterGrade: string | null | undefined
+): boolean {
+  return PASSING_LETTER_GRADES.has(normalizeLetterGrade(letterGrade));
+}
+
+export function isFailedLetterGrade(
+  letterGrade: string | null | undefined
+): boolean {
+  return FAILED_LETTER_GRADES.has(normalizeLetterGrade(letterGrade));
+}
+
+export function getCourseOfferedTerm(
+  course: Pick<CurriculumCourse, "code" | "recommendedSemester" | "category">
+): OfferedTerm {
+  if (course.code.startsWith("UIGE") || course.code === "CSGE603130") {
+    return "both";
+  }
+
+  let inferred: OfferedTerm = "both";
+  if (course.code.length >= 8) {
+    const termChar = course.code[7];
+    if (termChar === "0") inferred = "both";
+    else if (termChar === "1") inferred = "odd";
+    else if (termChar === "2") inferred = "even";
+  }
+
+  if (course.category !== "pilihan") {
+    if (
+      (inferred === "odd" && course.recommendedSemester % 2 === 0) ||
+      (inferred === "even" && course.recommendedSemester % 2 === 1)
+    ) {
+      return "both";
+    }
+  }
+
+  return inferred;
+}
+
+export function isOfferedInSemester(
+  term: OfferedTerm,
+  semester: number
+): boolean {
+  if (term === "both") return true;
+  return semester % 2 === 1 ? term === "odd" : term === "even";
+}
+
 function normalizeCourseCode(raw: string): string {
   return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
@@ -2995,7 +3075,8 @@ function normalizeCourseTitle(raw: string): {
 }
 
 function getCourseMatchRank(course: Course): number {
-  const passedPast = !course.isCurrentSemester && course.letterGrade !== "E";
+  const passedPast =
+    !course.isCurrentSemester && !isFailedLetterGrade(course.letterGrade);
   if (passedPast) return 3;
   if (course.isCurrentSemester) return 2;
   return 1;
@@ -3120,8 +3201,10 @@ export function evaluateCurriculum(
     8,
     Math.max(1, options.currentSemester ?? inferCurrentSemester(accountCourses))
   );
+  const targetSemester = Math.min(8, currentSemester + 1);
   const manualCompletedSet = toStringSet(options.manualCompletedIds);
   const plannedSodokSet = toStringSet(options.plannedSodokIds);
+  const deferredCompulsorySet = toStringSet(options.deferredCompulsoryIds);
 
   // Build reverse dependency map (courseId -> courses that directly require courseId via hard or soft prereqs)
   const unlocksMap = new Map<string, string[]>();
@@ -3137,11 +3220,13 @@ export function evaluateCurriculum(
     }
   }
 
-  // Pass 1: match account courses & determine completed, everTakenPast, and taking state
+  // Pass 1: match account courses & determine completed, everTakenPast, failedPast, taking, and atRiskTaking state
   const matchedById = new Map<string, Course | null>();
   const completedIds = new Set<string>();
   const everTakenPastIds = new Set<string>();
+  const failedPastIds = new Set<string>();
   const takingIds = new Set<string>();
+  const atRiskTakingIds = new Set<string>();
 
   let completedCredits = 0;
   let takingCredits = 0;
@@ -3151,10 +3236,12 @@ export function evaluateCurriculum(
     matchedById.set(course.id, matched);
 
     const isManuallyCompleted = manualCompletedSet.has(course.id);
-    const isAccountCompleted =
+    const isAccountFailed =
       matched !== null &&
       !matched.isCurrentSemester &&
-      matched.letterGrade !== "E";
+      isFailedLetterGrade(matched.letterGrade);
+    const isAccountCompleted =
+      matched !== null && !matched.isCurrentSemester && !isAccountFailed;
     const isAccountEverTakenPast =
       matched !== null && !matched.isCurrentSemester;
     const isAccountTaking =
@@ -3168,9 +3255,15 @@ export function evaluateCurriculum(
       if (isAccountEverTakenPast) {
         everTakenPastIds.add(course.id);
       }
+      if (isAccountFailed) {
+        failedPastIds.add(course.id);
+      }
       if (isAccountTaking) {
         takingIds.add(course.id);
         takingCredits += matched?.credits ?? course.credits;
+        if (matched && isFailedLetterGrade(matched.letterGrade)) {
+          atRiskTakingIds.add(course.id);
+        }
       }
     }
   }
@@ -3186,14 +3279,14 @@ export function evaluateCurriculum(
     }
     if (accountCourse.isCurrentSemester) {
       takingCredits += accountCourse.credits;
-    } else if (accountCourse.letterGrade !== "E") {
+    } else if (!isFailedLetterGrade(accountCourse.letterGrade)) {
       completedCredits += accountCourse.credits;
     }
   }
 
   const creditsAfterCurrentSemester = completedCredits + takingCredits;
 
-  // Pass 2: evaluate hard/soft prerequisites, minCredits, minSemester, and status for every catalog course
+  // Pass 2: evaluate hard/soft prerequisites, term parity, minCredits, minSemester, and status for every catalog course
   const items: EvaluatedCurriculumCourse[] = [];
   const byId: Record<string, EvaluatedCurriculumCourse> = {};
   const bySemester: Record<number, EvaluatedCurriculumCourse[]> = {
@@ -3207,32 +3300,40 @@ export function evaluateCurriculum(
     8: [],
   };
 
-  let sodokNowCount = 0;
-  let sodokNextCount = 0;
+  let sodokCount = 0;
   let availableCount = 0;
   let lockedCount = 0;
   let plannedSodokCredits = 0;
   let plannedSodokCount = 0;
+  let nextSemesterCompulsoryCredits = 0;
+  let deferredCompulsoryCredits = 0;
+  const activePlannedSodokIds = new Set<string>();
 
   for (const course of catalog.courses) {
     const matchedAccountCourse = matchedById.get(course.id) ?? null;
     const isManuallyCompleted = manualCompletedSet.has(course.id);
     const isCompleted = completedIds.has(course.id);
     const isTaking = takingIds.has(course.id);
-    const isPlannedSodok =
-      !isCompleted && !isTaking && plannedSodokSet.has(course.id);
 
     const metPrereqIds: string[] = [];
     const takingPrereqIds: string[] = [];
     const missingPrereqIds: string[] = [];
+    const atRiskPrereqIds: string[] = [];
+    const failedPrereqIds: string[] = [];
 
     for (const prereqId of course.prerequisites) {
       if (completedIds.has(prereqId)) {
         metPrereqIds.push(prereqId);
       } else if (takingIds.has(prereqId)) {
         takingPrereqIds.push(prereqId);
+        if (atRiskTakingIds.has(prereqId)) {
+          atRiskPrereqIds.push(prereqId);
+        }
       } else {
         missingPrereqIds.push(prereqId);
+        if (failedPastIds.has(prereqId)) {
+          failedPrereqIds.push(prereqId);
+        }
       }
     }
 
@@ -3256,43 +3357,87 @@ export function evaluateCurriculum(
       course.minSemester && currentSemester < course.minSemester
     );
 
+    const isNextSemesterCompulsory =
+      course.category !== "pilihan" &&
+      course.recommendedSemester === targetSemester &&
+      currentSemester < 8;
+    const isSem6PlusCourse =
+      course.recommendedSemester >= NO_SODOK_MIN_SEMESTER;
+    const isSodokBlockedSem6Plus =
+      isSem6PlusCourse &&
+      currentSemester < course.recommendedSemester &&
+      !isNextSemesterCompulsory;
+    const offeredTerm = getCourseOfferedTerm(course);
+    let blockedByTermParity = false;
+
+    const minSemesterMetForTarget =
+      !course.minSemester || targetSemester >= course.minSemester;
+    const creditsMetForTarget = creditsAfterCurrentSemester >= requiredCredits;
+    const hasTakingPrereq =
+      takingPrereqIds.length > 0 || takingSoftPrereqIds.length > 0;
+
     let status: CurriculumCourseStatus;
     if (isCompleted) {
       status = "completed";
     } else if (isTaking) {
       status = "taking";
+    } else if (isSodokBlockedSem6Plus) {
+      status = "locked";
     } else if (
       missingPrereqIds.length > 0 ||
       missingSoftPrereqIds.length > 0
     ) {
       status = "locked";
-    } else if (
-      takingPrereqIds.length === 0 &&
-      takingSoftPrereqIds.length === 0 &&
-      missingMinCredits === 0 &&
-      !missingMinSemester
-    ) {
+    } else if (isNextSemesterCompulsory) {
       status =
-        course.recommendedSemester > currentSemester
-          ? "sodok_now"
-          : "available";
+        creditsMetForTarget && minSemesterMetForTarget
+          ? "available"
+          : "locked";
+    } else if (course.recommendedSemester <= currentSemester) {
+      status =
+        (!hasTakingPrereq && missingMinCredits === 0 && !missingMinSemester) ||
+        (creditsMetForTarget && minSemesterMetForTarget)
+          ? "available"
+          : "locked";
     } else if (
-      creditsAfterCurrentSemester >= requiredCredits &&
-      (!course.minSemester || currentSemester + 1 >= course.minSemester)
+      course.recommendedSemester >= currentSemester + 2 &&
+      course.recommendedSemester < NO_SODOK_MIN_SEMESTER
     ) {
-      status = "sodok_next";
+      if (!isOfferedInSemester(offeredTerm, targetSemester)) {
+        status = "locked";
+        blockedByTermParity = true;
+      } else if (creditsMetForTarget && minSemesterMetForTarget) {
+        status = "sodok";
+      } else {
+        status = "locked";
+      }
     } else {
       status = "locked";
     }
 
-    if (status === "sodok_now") sodokNowCount += 1;
-    else if (status === "sodok_next") sodokNextCount += 1;
+    const isPlannedSodok =
+      status === "sodok" && plannedSodokSet.has(course.id);
+    const isDeferredCompulsory =
+      isNextSemesterCompulsory &&
+      status === "available" &&
+      deferredCompulsorySet.has(course.id);
+
+    if (status === "sodok") sodokCount += 1;
     else if (status === "available") availableCount += 1;
     else if (status === "locked") lockedCount += 1;
 
     if (isPlannedSodok) {
       plannedSodokCount += 1;
       plannedSodokCredits += course.credits;
+      activePlannedSodokIds.add(course.id);
+    }
+
+    if (isNextSemesterCompulsory && status === "available") {
+      if (isDeferredCompulsory) {
+        deferredCompulsoryCredits += course.credits;
+      } else {
+        nextSemesterCompulsoryCredits += course.credits;
+      }
     }
 
     const evaluated: EvaluatedCurriculumCourse = {
@@ -3301,12 +3446,20 @@ export function evaluateCurriculum(
       matchedAccountCourse,
       isManuallyCompleted,
       isPlannedSodok,
+      isNextSemesterCompulsory,
+      isSodokBlockedSem6Plus,
+      offeredTerm,
+      blockedByTermParity,
       metPrereqIds,
       takingPrereqIds,
       missingPrereqIds,
       metSoftPrereqIds,
       takingSoftPrereqIds,
       missingSoftPrereqIds,
+      atRiskPrereqIds,
+      failedPrereqIds,
+      isDeferredCompulsory,
+      hasTakingPrereq,
       missingMinCredits,
       missingMinSemester,
       unlocksIds: unlocksMap.get(course.id) ?? [],
@@ -3331,15 +3484,16 @@ export function evaluateCurriculum(
     if (
       item.status === "completed" ||
       item.status === "taking" ||
-      item.isPlannedSodok
+      item.isPlannedSodok ||
+      item.isSodokBlockedSem6Plus ||
+      !isOfferedInSemester(item.offeredTerm, targetSemester)
     ) {
       continue;
     }
 
     const requiredCredits = item.course.minCredits ?? 0;
     const minSemesterMetNext =
-      !item.course.minSemester ||
-      currentSemester + 1 >= item.course.minSemester;
+      !item.course.minSemester || targetSemester >= item.course.minSemester;
 
     const prereqsMetWithoutPlan = item.course.prerequisites.every(
       (id) => completedIds.has(id) || takingIds.has(id)
@@ -3361,7 +3515,9 @@ export function evaluateCurriculum(
 
     const prereqsMetWithPlan = item.course.prerequisites.every(
       (id) =>
-        completedIds.has(id) || takingIds.has(id) || plannedSodokSet.has(id)
+        completedIds.has(id) ||
+        takingIds.has(id) ||
+        activePlannedSodokIds.has(id)
     );
     const softPrereqsMetWithPlan = (
       item.course.softPrerequisites ?? []
@@ -3370,7 +3526,7 @@ export function evaluateCurriculum(
         completedIds.has(id) ||
         everTakenPastIds.has(id) ||
         takingIds.has(id) ||
-        plannedSodokSet.has(id)
+        activePlannedSodokIds.has(id)
     );
     if (
       prereqsMetWithPlan &&
@@ -3390,6 +3546,8 @@ export function evaluateCurriculum(
   }
 
   const totalActiveOrCompletedCredits = completedCredits + takingCredits;
+  const totalNextSemesterPlannedCredits =
+    nextSemesterCompulsoryCredits + plannedSodokCredits;
 
   return {
     program: catalog,
@@ -3401,10 +3559,14 @@ export function evaluateCurriculum(
     summary: {
       programKey: catalog.key,
       currentSemester,
+      targetSemester,
       targetCredits: catalog.targetCredits,
       completedCredits,
       takingCredits,
       plannedSodokCredits,
+      nextSemesterCompulsoryCredits,
+      deferredCompulsoryCredits,
+      totalNextSemesterPlannedCredits,
       totalActiveOrCompletedCredits,
       remainingCredits: Math.max(
         0,
@@ -3412,8 +3574,7 @@ export function evaluateCurriculum(
       ),
       completedCount: completedIds.size,
       takingCount: takingIds.size,
-      sodokNowCount,
-      sodokNextCount,
+      sodokCount,
       availableCount,
       lockedCount,
       plannedSodokCount,
