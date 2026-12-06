@@ -37,6 +37,7 @@ const PAD_X = 40;
 const PAD_Y = 24;
 
 const SEMESTER_COUNT = 8;
+const PILIHAN_COL = 9;
 const SEMESTERS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 const MIN_SCALE = 0.45;
@@ -61,6 +62,7 @@ interface GraphEdge {
   id: string;
   srcId: string;
   dstId: string;
+  kind: "hard" | "soft";
   path: string;
 }
 
@@ -91,6 +93,12 @@ function computeNormalizedPositions(
   return positions;
 }
 
+function getAllPrereqIds(item: EvaluatedCurriculumCourse): string[] {
+  const soft = item.course.softPrerequisites;
+  if (!soft || soft.length === 0) return item.course.prerequisites;
+  return [...item.course.prerequisites, ...soft];
+}
+
 function buildGraphLayout(
   catalog: CurriculumProgramCatalog,
   items: ReadonlyArray<EvaluatedCurriculumCourse>
@@ -98,6 +106,9 @@ function buildGraphLayout(
   nodes: PositionedNode[];
   nodeById: Map<string, PositionedNode>;
   edges: GraphEdge[];
+  hasPilihan: boolean;
+  columnCount: number;
+  columnRowCounts: number[];
   stageWidth: number;
   stageHeight: number;
 } {
@@ -106,16 +117,33 @@ function buildGraphLayout(
     catalogIndex.set(course.id, idx);
   });
 
+  const hasPilihan = items.some((item) => item.course.category === "pilihan");
+  const columnCount = hasPilihan ? SEMESTER_COUNT + 1 : SEMESTER_COUNT;
+
   const columns: EvaluatedCurriculumCourse[][] = Array.from(
-    { length: SEMESTER_COUNT },
+    { length: columnCount },
     () => []
   );
 
+  const electiveGroupOrder = new Map<string, number>();
+  for (const course of catalog.courses) {
+    if (course.category !== "pilihan") continue;
+    const group = course.electiveGroup ?? "Lainnya";
+    if (!electiveGroupOrder.has(group)) {
+      electiveGroupOrder.set(group, electiveGroupOrder.size);
+    }
+  }
+
   const semesterOfId = new Map<string, number>();
   for (const item of items) {
-    const sem = clamp(Math.round(item.course.recommendedSemester), 1, SEMESTER_COUNT);
-    semesterOfId.set(item.course.id, sem);
-    columns[sem - 1]!.push(item);
+    if (hasPilihan && item.course.category === "pilihan") {
+      semesterOfId.set(item.course.id, PILIHAN_COL);
+      columns[SEMESTER_COUNT]!.push(item);
+    } else {
+      const sem = clamp(Math.round(item.course.recommendedSemester), 1, SEMESTER_COUNT);
+      semesterOfId.set(item.course.id, sem);
+      columns[sem - 1]!.push(item);
+    }
   }
 
   for (const col of columns) {
@@ -126,7 +154,42 @@ function buildGraphLayout(
     );
   }
 
-  // 2-pass topological barycenter heuristic to minimize prerequisite edge crossings
+  const sortPilihanColumn = () => {
+    if (!hasPilihan) return;
+    const normPos = computeNormalizedPositions(columns.slice(0, SEMESTER_COUNT));
+    const col = columns[SEMESTER_COUNT]!;
+    const scored = col.map((item) => {
+      const group = item.course.electiveGroup ?? "Lainnya";
+      const groupRank = electiveGroupOrder.get(group) ?? 999;
+      const prereqPos: number[] = [];
+      for (const prereqId of getAllPrereqIds(item)) {
+        const pos = normPos.get(prereqId);
+        if (pos !== undefined) {
+          prereqPos.push(pos);
+        }
+      }
+      const proximity =
+        prereqPos.length > 0
+          ? prereqPos.reduce((sum, p) => sum + p, 0) / prereqPos.length
+          : 0.5;
+      return { item, groupRank, proximity };
+    });
+    scored.sort((a, b) => {
+      if (a.groupRank !== b.groupRank) return a.groupRank - b.groupRank;
+      if (Math.abs(a.proximity - b.proximity) > 1e-6) {
+        return a.proximity - b.proximity;
+      }
+      return (
+        (catalogIndex.get(a.item.course.id) ?? 0) -
+        (catalogIndex.get(b.item.course.id) ?? 0)
+      );
+    });
+    columns[SEMESTER_COUNT] = scored.map((entry) => entry.item);
+  };
+
+  sortPilihanColumn();
+
+  // 2-pass topological barycenter heuristic across Sem 1..8 to minimize edge crossings
   for (let pass = 0; pass < 2; pass++) {
     for (let colIdx = 1; colIdx < SEMESTER_COUNT; colIdx++) {
       const normPos = computeNormalizedPositions(columns);
@@ -134,7 +197,7 @@ function buildGraphLayout(
       const targetSem = colIdx + 1;
       const scored = col.map((item) => {
         const prereqPos: number[] = [];
-        for (const prereqId of item.course.prerequisites) {
+        for (const prereqId of getAllPrereqIds(item)) {
           const prereqSem = semesterOfId.get(prereqId);
           const pos = normPos.get(prereqId);
           if (prereqSem !== undefined && prereqSem < targetSem && pos !== undefined) {
@@ -143,7 +206,7 @@ function buildGraphLayout(
         }
         const currentPos = normPos.get(item.course.id) ?? 0.5;
         const isIsolated =
-          item.course.prerequisites.length === 0 && item.unlocksIds.length === 0;
+          getAllPrereqIds(item).length === 0 && item.unlocksIds.length === 0;
         const score =
           prereqPos.length > 0
             ? prereqPos.reduce((sum, p) => sum + p, 0) / prereqPos.length
@@ -162,6 +225,8 @@ function buildGraphLayout(
       columns[colIdx] = scored.map((entry) => entry.item);
     }
 
+    sortPilihanColumn();
+
     for (let colIdx = SEMESTER_COUNT - 2; colIdx >= 0; colIdx--) {
       const normPos = computeNormalizedPositions(columns);
       const col = columns[colIdx]!;
@@ -177,7 +242,7 @@ function buildGraphLayout(
         }
         const currentPos = normPos.get(item.course.id) ?? 0.5;
         const isIsolated =
-          item.course.prerequisites.length === 0 && item.unlocksIds.length === 0;
+          getAllPrereqIds(item).length === 0 && item.unlocksIds.length === 0;
         const score =
           unlockPos.length > 0
             ? unlockPos.reduce((sum, p) => sum + p, 0) / unlockPos.length
@@ -195,12 +260,15 @@ function buildGraphLayout(
       });
       columns[colIdx] = scored.map((entry) => entry.item);
     }
+
+    sortPilihanColumn();
   }
 
   let maxRows = 1;
-  for (const col of columns) {
+  const columnRowCounts = columns.map((col) => {
     if (col.length > maxRows) maxRows = col.length;
-  }
+    return col.length;
+  });
 
   const nodes: PositionedNode[] = [];
   const nodeById = new Map<string, PositionedNode>();
@@ -223,73 +291,127 @@ function buildGraphLayout(
   });
 
   const edges: GraphEdge[] = [];
+  const createEdgePath = (src: PositionedNode, dst: PositionedNode): string => {
+    const startX = src.x + NODE_W;
+    const startY = src.y + NODE_H / 2;
+    const endX = dst.x;
+    const endY = dst.y + NODE_H / 2;
+    const dx = Math.max(36, Math.abs(endX - startX) * 0.45);
+    const c1x = startX + dx;
+    const c2x = endX - dx;
+    return `M ${startX} ${startY} C ${c1x} ${startY}, ${c2x} ${endY}, ${endX} ${endY}`;
+  };
+
   for (const course of catalog.courses) {
     const dst = nodeById.get(course.id);
     if (!dst) continue;
+    const hardSet = new Set(course.prerequisites);
     for (const prereqId of course.prerequisites) {
       const src = nodeById.get(prereqId);
       if (!src) continue;
-      const startX = src.x + NODE_W;
-      const startY = src.y + NODE_H / 2;
-      const endX = dst.x;
-      const endY = dst.y + NODE_H / 2;
-      const dx = Math.max(36, Math.abs(endX - startX) * 0.45);
-      const c1x = startX + dx;
-      const c2x = endX - dx;
-      const path = `M ${startX} ${startY} C ${c1x} ${startY}, ${c2x} ${endY}, ${endX} ${endY}`;
       edges.push({
-        id: `${prereqId}->${course.id}`,
+        id: `hard:${prereqId}->${course.id}`,
         srcId: prereqId,
         dstId: course.id,
-        path,
+        kind: "hard",
+        path: createEdgePath(src, dst),
+      });
+    }
+    for (const softId of course.softPrerequisites ?? []) {
+      if (hardSet.has(softId)) continue;
+      const src = nodeById.get(softId);
+      if (!src) continue;
+      edges.push({
+        id: `soft:${softId}->${course.id}`,
+        srcId: softId,
+        dstId: course.id,
+        kind: "soft",
+        path: createEdgePath(src, dst),
       });
     }
   }
 
   const stageWidth =
-    PAD_X * 2 + SEMESTER_COUNT * NODE_W + (SEMESTER_COUNT - 1) * COL_GAP;
+    PAD_X * 2 + columnCount * NODE_W + (columnCount - 1) * COL_GAP;
   const stageHeight =
     HEADER_H +
     PAD_Y * 2 +
     maxRows * NODE_H +
     Math.max(0, maxRows - 1) * ROW_GAP;
 
-  return { nodes, nodeById, edges, stageWidth, stageHeight };
+  return {
+    nodes,
+    nodeById,
+    edges,
+    hasPilihan,
+    columnCount,
+    columnRowCounts,
+    stageWidth,
+    stageHeight,
+  };
 }
 
 function getColumnBox(
-  startSem: number,
-  endSem: number,
+  startCol: number,
+  endCol: number,
+  columnCount: number,
   stageWidth: number
 ): { left: number; right: number } {
-  const s = clamp(startSem, 1, SEMESTER_COUNT);
-  const e = clamp(endSem, s, SEMESTER_COUNT);
+  const s = clamp(startCol, 1, columnCount);
+  const e = clamp(endCol, s, columnCount);
   const left =
     s === 1 ? 0 : PAD_X + (s - 1) * (NODE_W + COL_GAP) - COL_GAP / 2;
   const right =
-    e === SEMESTER_COUNT
+    e === columnCount
       ? stageWidth
       : PAD_X + (e - 1) * (NODE_W + COL_GAP) + NODE_W + COL_GAP / 2;
   return { left, right };
 }
 
 function computePresetCamera(
-  startSem: number,
-  endSem: number,
+  startCol: number,
+  endCol: number,
   viewW: number,
   viewH: number,
+  columnCount: number,
+  columnRowCounts: ReadonlyArray<number>,
   stageWidth: number,
   stageHeight: number
 ): CameraState {
-  const { left, right } = getColumnBox(startSem, endSem, stageWidth);
+  const s = clamp(startCol, 1, columnCount);
+  const e = clamp(endCol, s, columnCount);
+  const { left, right } = getColumnBox(s, e, columnCount, stageWidth);
   const boxW = Math.max(1, right - left);
-  const boxH = Math.max(1, stageHeight);
+
+  let sectionRows = 1;
+  for (let col = s; col <= e; col++) {
+    const count = columnRowCounts[col - 1] ?? 0;
+    if (count > sectionRows) sectionRows = count;
+  }
+  const isSinglePilihanFocus = s === PILIHAN_COL && e === PILIHAN_COL;
+  const effectiveRows = isSinglePilihanFocus ? Math.min(sectionRows, 7) : sectionRows;
+  const boxH = Math.max(
+    1,
+    Math.min(
+      stageHeight,
+      HEADER_H +
+        PAD_Y * 2 +
+        effectiveRows * NODE_H +
+        Math.max(0, effectiveRows - 1) * ROW_GAP
+    )
+  );
+
   const padX = viewW < 640 ? 12 : 16;
   const padY = viewW < 640 ? 12 : 14;
   const availW = Math.max(160, viewW - padX * 2);
   const availH = Math.max(160, viewH - padY * 2);
 
-  const scale = clamp(Math.min(availW / boxW, availH / boxH), MIN_SCALE, 1.05);
+  const maxPresetScale = isSinglePilihanFocus ? 0.92 : 1.05;
+  const scale = clamp(
+    Math.min(availW / boxW, availH / boxH),
+    MIN_SCALE,
+    maxPresetScale
+  );
   const scaledW = boxW * scale;
   const scaledH = boxH * scale;
 
@@ -298,7 +420,9 @@ function computePresetCamera(
       ? (viewW - scaledW) / 2 - left * scale
       : padX - left * scale;
   const ty =
-    scaledH <= viewH ? Math.max(8, (viewH - scaledH) / 2) : padY;
+    !isSinglePilihanFocus && scaledH <= viewH
+      ? Math.max(8, (viewH - scaledH) / 2)
+      : padY;
 
   return { tx, ty, scale };
 }
@@ -308,10 +432,8 @@ const NODE_STATUS_CLASSES: Record<CurriculumCourseStatus, string> = {
     "border-[var(--success)]/35 border-l-[var(--success)] bg-[var(--success)]/[0.06] hover:bg-[var(--success)]/[0.11] dark:bg-[var(--success)]/[0.11] dark:hover:bg-[var(--success)]/[0.16]",
   taking:
     "border-[var(--brand-primary)]/45 border-l-[var(--brand-primary)] bg-[var(--brand-aura)]/55 hover:bg-[var(--brand-aura)]/75 dark:bg-[var(--brand-aura)]/60 dark:hover:bg-[var(--brand-aura)]/80",
-  sodok_now:
-    "border-[var(--brand-primary)]/35 border-l-[var(--brand-primary)] bg-[var(--surface)] hover:bg-[var(--brand-aura)]/35",
-  sodok_next:
-    "border-dashed border-[var(--brand-secondary)]/55 [border-left-style:solid] border-l-[var(--brand-secondary)] bg-[var(--surface)] hover:bg-[var(--brand-aura)]/20",
+  sodok:
+    "border-[var(--brand-secondary)]/45 border-l-[var(--brand-secondary)] bg-[var(--surface)] hover:bg-[var(--brand-aura)]/25",
   available:
     "border-[var(--border)] border-l-[var(--text-muted)]/60 bg-[var(--surface)] hover:bg-[var(--surface-muted)]/60",
   locked:
@@ -321,8 +443,23 @@ const NODE_STATUS_CLASSES: Record<CurriculumCourseStatus, string> = {
 function getNodeMetaLine(
   item: EvaluatedCurriculumCourse
 ): { text: string; className: string } {
-  const { course, status, matchedAccountCourse, isPlannedSodok, missingMinCredits, missingPrereqIds } =
-    item;
+  const {
+    course,
+    status,
+    matchedAccountCourse,
+    isPlannedSodok,
+    isNextSemesterCompulsory,
+    isDeferredCompulsory,
+    isSodokBlockedSem6Plus,
+    offeredTerm,
+    blockedByTermParity,
+    atRiskPrereqIds,
+    failedPrereqIds,
+    missingMinCredits,
+    missingMinSemester,
+    missingPrereqIds,
+    missingSoftPrereqIds,
+  } = item;
   const sksPrefix = `${course.credits} SKS`;
 
   switch (status) {
@@ -338,35 +475,69 @@ function getNodeMetaLine(
         text: `${sksPrefix} · Diambil`,
         className: "text-[var(--brand-primary)] font-medium",
       };
-    case "sodok_now":
+    case "sodok": {
+      if (isPlannedSodok) {
+        return {
+          text: `${sksPrefix} · Direncanakan`,
+          className: "text-[var(--brand-primary)] font-medium",
+        };
+      }
+      if (atRiskPrereqIds.length > 0) {
+        return {
+          text: `${sksPrefix} · Sodok (prasyarat D)`,
+          className: "text-amber-600 dark:text-amber-400 font-medium",
+        };
+      }
       return {
-        text: isPlannedSodok
-          ? `${sksPrefix} · Direncanakan`
-          : `${sksPrefix} · Bisa disodok`,
-        className: "text-[var(--brand-primary)] font-medium",
-      };
-    case "sodok_next":
-      return {
-        text: isPlannedSodok
-          ? `${sksPrefix} · Direncanakan`
-          : `${sksPrefix} · Sem depan`,
+        text: `${sksPrefix} · Bisa disodok`,
         className: "text-[var(--brand-secondary)] font-medium",
       };
+    }
     case "available":
+      if (isNextSemesterCompulsory) {
+        return {
+          text: `${sksPrefix} · ${isDeferredCompulsory ? "Ditunda (simulasi)" : "Wajib sem depan"}`,
+          className: isDeferredCompulsory
+            ? "text-amber-600 dark:text-amber-400 font-medium"
+            : "text-[var(--text-muted)]",
+        };
+      }
       return {
-        text: isPlannedSodok
-          ? `${sksPrefix} · Direncanakan`
-          : `${sksPrefix} · Tersedia`,
-        className: isPlannedSodok
-          ? "text-[var(--brand-primary)] font-medium"
-          : "text-[var(--text-muted)]",
+        text: `${sksPrefix} · Tersedia`,
+        className: "text-[var(--text-muted)]",
       };
     case "locked": {
-      if (missingMinCredits > 0 && missingPrereqIds.length === 0 && course.minCredits) {
+      if (isSodokBlockedSem6Plus) {
         return {
-          text: `${sksPrefix} · Min ${course.minCredits} SKS`,
+          text: `${sksPrefix} · Mulai Sem ${course.recommendedSemester}`,
           className: "text-[var(--text-muted)]",
         };
+      }
+      if (blockedByTermParity) {
+        return {
+          text: `${sksPrefix} · Hanya ${offeredTerm === "odd" ? "Gasal" : "Genap"}`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
+      if (failedPrereqIds.length > 0) {
+        return {
+          text: `${sksPrefix} · Ulang prasyarat D/E`,
+          className: "text-[var(--danger)] font-medium",
+        };
+      }
+      if (missingPrereqIds.length === 0 && missingSoftPrereqIds.length === 0) {
+        if (missingMinCredits > 0 && course.minCredits) {
+          return {
+            text: `${sksPrefix} · Min ${course.minCredits} SKS`,
+            className: "text-[var(--text-muted)]",
+          };
+        }
+        if (missingMinSemester && course.minSemester) {
+          return {
+            text: `${sksPrefix} · Min Sem ${course.minSemester}`,
+            className: "text-[var(--text-muted)]",
+          };
+        }
       }
       return {
         text: `${sksPrefix} · Terkunci`,
@@ -446,6 +617,8 @@ export function CurriculumGraphCanvas({
         endSem,
         viewportSize.width,
         viewportSize.height,
+        layout.columnCount,
+        layout.columnRowCounts,
         layout.stageWidth,
         layout.stageHeight
       );
@@ -454,6 +627,8 @@ export function CurriculumGraphCanvas({
     }
   }, [
     catalog.key,
+    layout.columnCount,
+    layout.columnRowCounts,
     layout.stageHeight,
     layout.stageWidth,
     viewportSize.height,
@@ -610,20 +785,29 @@ export function CurriculumGraphCanvas({
   );
 
   const applyPreset = useCallback(
-    (startSem: number, endSem: number) => {
+    (startCol: number, endCol: number) => {
       if (viewportSize.width <= 0 || viewportSize.height <= 0) return;
       const next = computePresetCamera(
-        startSem,
-        endSem,
+        startCol,
+        endCol,
         viewportSize.width,
         viewportSize.height,
+        layout.columnCount,
+        layout.columnRowCounts,
         layout.stageWidth,
         layout.stageHeight
       );
       setIsTransitioning(true);
       setCamera(next);
     },
-    [layout.stageHeight, layout.stageWidth, viewportSize.height, viewportSize.width]
+    [
+      layout.columnCount,
+      layout.columnRowCounts,
+      layout.stageHeight,
+      layout.stageWidth,
+      viewportSize.height,
+      viewportSize.width,
+    ]
   );
 
   const zoomAroundCenter = useCallback(
@@ -703,20 +887,28 @@ export function CurriculumGraphCanvas({
         }}
         className="relative will-change-transform"
       >
-        {/* 8-Column Swimlane Bands, Hairline Dividers & Headers */}
-        {SEMESTERS.map((sem, colIdx) => {
+        {/* Swimlane Bands, Hairline Dividers & Headers (Sem 1..8 + optional Pilihan) */}
+        {Array.from({ length: layout.columnCount }, (_, colIdx) => {
+          const isPilihanCol = colIdx === SEMESTER_COUNT;
+          const sem = colIdx + 1;
           const colX = PAD_X + colIdx * (NODE_W + COL_GAP);
           const bandLeft = colIdx === 0 ? 0 : colX - COL_GAP / 2;
           const bandRight =
-            colIdx === SEMESTER_COUNT - 1
+            colIdx === layout.columnCount - 1
               ? layout.stageWidth
               : colX + NODE_W + COL_GAP / 2;
           const bandWidth = bandRight - bandLeft;
-          const isCurrent = sem === currentSemester;
+          const isCurrent = !isPilihanCol && sem === currentSemester;
+          const headerLabel = isPilihanCol
+            ? "Matkul Pilihan"
+            : isCurrent
+              ? `Sem ${sem} · Aktif`
+              : `Sem ${sem}`;
 
           return (
             <div
-              key={sem}
+              key={isPilihanCol ? "pilihan" : sem}
+              data-graph-column={isPilihanCol ? "pilihan" : `sem-${sem}`}
               style={{
                 left: bandLeft,
                 top: 0,
@@ -741,12 +933,12 @@ export function CurriculumGraphCanvas({
                       : "text-[var(--text-muted)]"
                   )}
                 >
-                  {isCurrent ? `Sem ${sem} · Aktif` : `Sem ${sem}`}
+                  {headerLabel}
                 </span>
               </div>
 
               {/* Hairline vertical divider between columns */}
-              {colIdx < SEMESTER_COUNT - 1 ? (
+              {colIdx < layout.columnCount - 1 ? (
                 <div
                   aria-hidden="true"
                   className="absolute right-0 top-0 h-full w-px bg-[var(--border)]/80"
@@ -867,12 +1059,14 @@ export function CurriculumGraphCanvas({
             return (
               <path
                 key={edge.id}
+                data-edge-kind={edge.kind}
                 d={edge.path}
                 fill="none"
                 stroke={stroke}
                 strokeOpacity={strokeOpacity}
                 strokeWidth={strokeWidth}
-                strokeLinecap="round"
+                strokeDasharray={edge.kind === "soft" ? "6 4" : undefined}
+                strokeLinecap={edge.kind === "soft" ? "butt" : "round"}
                 markerEnd={markerEnd}
               />
             );
@@ -982,9 +1176,19 @@ export function CurriculumGraphCanvas({
         >
           Sem 5-8
         </button>
+        {layout.hasPilihan ? (
+          <button
+            type="button"
+            data-testid="graph-preset-pilihan"
+            onClick={() => applyPreset(PILIHAN_COL, PILIHAN_COL)}
+            className="rounded-lg px-2 py-1 text-[13px] font-medium text-[var(--text)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)] focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)]"
+          >
+            Pilihan
+          </button>
+        ) : null}
         <button
           type="button"
-          onClick={() => applyPreset(1, 8)}
+          onClick={() => applyPreset(1, layout.columnCount)}
           className="rounded-lg px-2 py-1 text-[13px] font-medium text-[var(--text)] transition-[background-color,color] duration-150 hover:bg-[var(--surface-muted)] focus-visible:outline-2 focus-visible:outline-[var(--brand-primary)]"
         >
           Fit Semua

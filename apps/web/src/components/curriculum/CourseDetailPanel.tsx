@@ -12,8 +12,13 @@ export interface CourseDetailPanelProps {
   onClose?: () => void;
   item: EvaluatedCurriculumCourse | null;
   byId: Record<string, EvaluatedCurriculumCourse>;
+  currentSemester?: number;
+  targetSemester?: number;
   plannedItems: ReadonlyArray<EvaluatedCurriculumCourse>;
   plannedCredits: number;
+  nextSemesterCompulsoryCredits?: number;
+  totalNextSemesterCredits?: number;
+  deferredCompulsoryIds?: ReadonlySet<string>;
   maxSks: number;
   currentIps: number | null;
   unlockedByPlanCount: number;
@@ -26,6 +31,7 @@ export interface CourseDetailPanelProps {
   onSelectCourse: (courseId: string) => void;
   onToggleManualComplete: (courseId: string) => void;
   onTogglePlanSodok: (courseId: string) => void;
+  onToggleDeferCompulsory?: (courseId: string) => void;
   onClearPlan: () => void;
   onAddToAccount: (
     item: EvaluatedCurriculumCourse,
@@ -53,12 +59,8 @@ const STATUS_DETAILS: Record<
     label: "Sedang diambil",
     className: "text-[var(--brand-primary)]",
   },
-  sodok_now: {
-    label: "Bisa disodok sekarang",
-    className: "text-[var(--brand-primary)]",
-  },
-  sodok_next: {
-    label: "Terbuka semester depan",
+  sodok: {
+    label: "Bisa disodok",
     className: "text-[var(--brand-secondary)]",
   },
   available: {
@@ -172,8 +174,12 @@ function SwitchRow({
 interface PanelBodyProps {
   item: EvaluatedCurriculumCourse | null;
   byId: Record<string, EvaluatedCurriculumCourse>;
+  targetSem: number;
   plannedItems: ReadonlyArray<EvaluatedCurriculumCourse>;
   plannedCredits: number;
+  nextCompulsoryCredits: number;
+  totalNextCredits: number;
+  deferredCompulsoryIds?: ReadonlySet<string>;
   maxSks: number;
   currentIps: number | null;
   unlockedByPlanCount: number;
@@ -189,6 +195,7 @@ interface PanelBodyProps {
   onSelectCourse: (courseId: string) => void;
   onToggleManualComplete: (courseId: string) => void;
   onTogglePlanSodok: (courseId: string) => void;
+  onToggleDeferCompulsory?: (courseId: string) => void;
   onClearPlan: () => void;
   onAddToAccount: (
     item: EvaluatedCurriculumCourse,
@@ -200,8 +207,12 @@ interface PanelBodyProps {
 function PanelBody({
   item,
   byId,
+  targetSem,
   plannedItems,
   plannedCredits,
+  nextCompulsoryCredits,
+  totalNextCredits,
+  deferredCompulsoryIds,
   maxSks,
   currentIps,
   unlockedByPlanCount,
@@ -217,13 +228,14 @@ function PanelBody({
   onSelectCourse,
   onToggleManualComplete,
   onTogglePlanSodok,
+  onToggleDeferCompulsory,
   onClearPlan,
   onAddToAccount,
   onBulkAddPlanToAccount,
 }: PanelBodyProps) {
-  const isOverLimit = maxSks > 0 && plannedCredits > maxSks;
+  const isOverLimit = maxSks > 0 && totalNextCredits > maxSks;
   const planPercentage =
-    maxSks > 0 ? Math.min(100, Math.round((plannedCredits / maxSks) * 100)) : 0;
+    maxSks > 0 ? Math.min(100, Math.round((totalNextCredits / maxSks) * 100)) : 0;
 
   if (!item) {
     return (
@@ -239,8 +251,11 @@ function PanelBody({
         </div>
 
         <SodokPlanSection
+          targetSem={targetSem}
           plannedItems={plannedItems}
           plannedCredits={plannedCredits}
+          nextCompulsoryCredits={nextCompulsoryCredits}
+          totalNextCredits={totalNextCredits}
           maxSks={maxSks}
           currentIps={currentIps}
           unlockedByPlanCount={unlockedByPlanCount}
@@ -263,16 +278,80 @@ function PanelBody({
     matchedAccountCourse,
     isManuallyCompleted,
     isPlannedSodok,
+    isNextSemesterCompulsory,
+    isSodokBlockedSem6Plus,
+    offeredTerm,
+    blockedByTermParity,
     metPrereqIds,
     takingPrereqIds,
+    metSoftPrereqIds,
+    takingSoftPrereqIds,
+    atRiskPrereqIds,
+    failedPrereqIds,
+    hasTakingPrereq,
     missingMinCredits,
+    missingMinSemester,
     unlocksIds,
   } = item;
 
-  const statusDetail = STATUS_DETAILS[status];
+  const isDeferredCompulsory =
+    item.isDeferredCompulsory || Boolean(deferredCompulsoryIds?.has(course.id));
+
+  const offeredTermLabel =
+    offeredTerm === "odd"
+      ? "Hanya Gasal"
+      : offeredTerm === "even"
+        ? "Hanya Genap"
+        : "Gasal & Genap";
+
+  const statusDetail =
+    status === "sodok"
+      ? {
+          label: hasTakingPrereq
+            ? `Bisa disodok di IRS Sem ${targetSem} (menunggu lulus prasyarat sem ini)`
+            : `Bisa disodok di IRS Sem ${targetSem}`,
+          className: "text-[var(--brand-secondary)]",
+        }
+      : status === "available" && isNextSemesterCompulsory
+        ? isDeferredCompulsory
+          ? {
+              label: `Ditunda dari rencana Sem ${targetSem} (simulasi)`,
+              className: "text-amber-600 dark:text-amber-400",
+            }
+          : {
+              label: `Wajib Sem ${targetSem} (bukan sodok)`,
+              className: "text-[var(--text-muted)]",
+            }
+        : status === "locked" && isSodokBlockedSem6Plus
+          ? {
+              label: `Khusus Sem ${course.recommendedSemester}+ (tidak bisa disodok)`,
+              className: "text-[var(--text-muted)]",
+            }
+          : status === "locked" && blockedByTermParity
+            ? {
+                label: `Tidak ditawarkan di Sem ${targetSem} (khusus ${offeredTerm === "odd" ? "Gasal" : "Genap"})`,
+                className: "text-[var(--text-muted)]",
+              }
+            : STATUS_DETAILS[status];
+
+  const atRiskNames = atRiskPrereqIds
+    .map((id) => byId[id]?.course.name ?? id.toUpperCase())
+    .join(", ");
+  const atRiskGrades = atRiskPrereqIds
+    .map((id) => byId[id]?.matchedAccountCourse?.letterGrade?.trim() || "D/E")
+    .join(", ");
+  const failedNames = failedPrereqIds
+    .map((id) => byId[id]?.course.name ?? id.toUpperCase())
+    .join(", ");
+
+  const softPrereqs = course.softPrerequisites ?? [];
   const metSet = new Set(metPrereqIds);
   const takingSet = new Set(takingPrereqIds);
-  const canPlanSodok = status !== "completed" && status !== "taking";
+  const atRiskSet = new Set(atRiskPrereqIds);
+  const failedSet = new Set(failedPrereqIds);
+  const metSoftSet = new Set(metSoftPrereqIds);
+  const takingSoftSet = new Set(takingSoftPrereqIds);
+  const canPlanSodok = status === "sodok";
 
   return (
     <div className="divide-y divide-[var(--border)]/70">
@@ -281,7 +360,8 @@ function PanelBody({
         <div className="flex items-start justify-between gap-3">
           <p className="tabular-nums text-[13px] text-[var(--text-muted)]">
             {course.code} · {course.credits} SKS · Sem{" "}
-            {course.recommendedSemester} · {CATEGORY_LABELS[course.category]}
+            {course.recommendedSemester} · {CATEGORY_LABELS[course.category]} ·{" "}
+            Ditawarkan: {offeredTermLabel}
           </p>
           {onClose ? (
             <button
@@ -307,9 +387,34 @@ function PanelBody({
           {course.description}
         </p>
 
+        {course.category === "pilihan" && course.electiveGroup ? (
+          <p className="mt-1.5 text-[13px] text-[var(--text-muted)]">
+            Kelompok: {course.electiveGroup}
+          </p>
+        ) : null}
+
         <p className={cn("mt-2.5 text-[13px] font-medium", statusDetail.className)}>
           {statusDetail.label}
         </p>
+
+        {status === "sodok" && atRiskPrereqIds.length > 0 ? (
+          <div
+            role="status"
+            className="mt-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[13px] font-medium leading-snug text-amber-700 dark:text-amber-300"
+          >
+            Nilai sementara {atRiskNames} masih {atRiskGrades} (butuh minimal C
+            untuk lulus prasyarat).
+          </div>
+        ) : null}
+
+        {status === "locked" && failedPrereqIds.length > 0 ? (
+          <div
+            role="alert"
+            className="mt-2.5 rounded-xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-3 py-2 text-[13px] font-medium leading-snug text-[var(--danger)]"
+          >
+            Perlu mengulang {failedNames} (nilai D/E, minimal lulus C).
+          </div>
+        ) : null}
       </section>
 
       {/* Koneksi Akun SceleFlow */}
@@ -435,12 +540,22 @@ function PanelBody({
 
         <div className="space-y-1">
           <SwitchRow
-            label="Rencanakan sodok semester depan"
+            label={`Rencanakan sodok di Sem ${targetSem}`}
             checked={isPlannedSodok}
             disabled={!canPlanSodok}
             accent="primary"
             onToggle={() => onTogglePlanSodok(course.id)}
           />
+          {isNextSemesterCompulsory &&
+          status === "available" &&
+          onToggleDeferCompulsory ? (
+            <SwitchRow
+              label={`Tunda dari rencana Sem ${targetSem} (simulasi)`}
+              checked={isDeferredCompulsory}
+              accent="primary"
+              onToggle={() => onToggleDeferCompulsory(course.id)}
+            />
+          ) : null}
           <SwitchRow
             label="Tandai sudah lulus (lokal)"
             checked={isManuallyCompleted}
@@ -456,33 +571,56 @@ function PanelBody({
         aria-label="Prasyarat dan Kelanjutan"
         className="space-y-4 px-5 py-4"
       >
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <h3 className="text-[13px] font-semibold text-[var(--text)]">
               Prasyarat
             </h3>
-            {course.minCredits ? (
-              <span
-                className={cn(
-                  "tabular-nums text-[13px] font-medium",
-                  missingMinCredits > 0
-                    ? "text-[var(--danger)]"
-                    : "text-[var(--success)]"
-                )}
-              >
-                Min. {course.minCredits} SKS
-                {missingMinCredits > 0
-                  ? ` (Kurang ${missingMinCredits})`
-                  : " (Terpenuhi)"}
-              </span>
+            {course.minCredits || course.minSemester ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums text-[13px] font-medium">
+                {course.minCredits ? (
+                  <span
+                    className={cn(
+                      missingMinCredits > 0
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--success)]"
+                    )}
+                  >
+                    Minimal {course.minCredits} SKS
+                    {missingMinCredits > 0
+                      ? ` (Kurang ${missingMinCredits})`
+                      : " (Terpenuhi)"}
+                  </span>
+                ) : null}
+                {course.minSemester ? (
+                  <span
+                    className={cn(
+                      missingMinSemester
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--success)]"
+                    )}
+                  >
+                    Minimal Sem {course.minSemester}
+                    {missingMinSemester ? " (Belum)" : " (Terpenuhi)"}
+                  </span>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
-          {course.prerequisites.length === 0 ? (
+          {isSodokBlockedSem6Plus ? (
+            <p className="text-[13px] text-[var(--text-muted)]">
+              Mata kuliah semester 6 ke atas tidak dapat disodok lebih awal.
+            </p>
+          ) : null}
+
+          {course.prerequisites.length === 0 && softPrereqs.length === 0 ? (
             <p className="text-[13px] text-[var(--text-muted)]">
               Tidak ada prasyarat mata kuliah.
             </p>
-          ) : (
+          ) : null}
+
+          {course.prerequisites.length > 0 ? (
             <div className="flex flex-col">
               {course.prerequisites.map((prereqId) => {
                 const prereqItem = byId[prereqId];
@@ -491,18 +629,30 @@ function PanelBody({
                   : prereqId.toUpperCase();
                 const isMet = metSet.has(prereqId);
                 const isTaking = takingSet.has(prereqId);
+                const isAtRisk = atRiskSet.has(prereqId);
+                const isFailed = failedSet.has(prereqId);
+                const prereqGrade =
+                  prereqItem?.matchedAccountCourse?.letterGrade?.trim() ?? null;
 
                 const prereqStatusText = isMet
                   ? "Terpenuhi"
-                  : isTaking
-                    ? "Diambil"
-                    : "Belum";
+                  : isAtRisk
+                    ? `Diambil (${prereqGrade ?? "D/E"})`
+                    : isTaking
+                      ? "Diambil"
+                      : isFailed
+                        ? `Nilai ${prereqGrade ?? "D/E"} (< C)`
+                        : "Belum";
 
                 const prereqStatusClass = isMet
                   ? "text-[var(--success)]"
-                  : isTaking
-                    ? "text-[var(--brand-primary)]"
-                    : "text-[var(--text-muted)]";
+                  : isAtRisk
+                    ? "text-amber-600 dark:text-amber-400"
+                    : isTaking
+                      ? "text-[var(--brand-primary)]"
+                      : isFailed
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--text-muted)]";
 
                 return (
                   <button
@@ -526,7 +676,81 @@ function PanelBody({
                 );
               })}
             </div>
-          )}
+          ) : null}
+
+          {softPrereqs.length > 0 ? (
+            <div
+              className={cn(
+                "space-y-1",
+                course.prerequisites.length > 0 &&
+                  "mt-2 border-t border-dashed border-[var(--border)]/80 pt-2.5"
+              )}
+            >
+              <div className="flex items-center gap-2">
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 20 6"
+                  className="h-1.5 w-5 shrink-0"
+                >
+                  <line
+                    x1="0"
+                    y1="3"
+                    x2="20"
+                    y2="3"
+                    stroke="var(--text-muted)"
+                    strokeWidth="1.75"
+                    strokeDasharray="4 3"
+                  />
+                </svg>
+                <span className="text-[13px] font-medium text-[var(--text-muted)]">
+                  Prasyarat lunak (cukup pernah ambil)
+                </span>
+              </div>
+              <div className="flex flex-col">
+                {softPrereqs.map((softId) => {
+                  const softItem = byId[softId];
+                  const softName = softItem
+                    ? softItem.course.name
+                    : softId.toUpperCase();
+                  const isMet = metSoftSet.has(softId);
+                  const isTaking = takingSoftSet.has(softId);
+
+                  const softStatusText = isMet
+                    ? "Terpenuhi"
+                    : isTaking
+                      ? "Diambil"
+                      : "Belum";
+
+                  const softStatusClass = isMet
+                    ? "text-[var(--success)]"
+                    : isTaking
+                      ? "text-[var(--brand-primary)]"
+                      : "text-[var(--text-muted)]";
+
+                  return (
+                    <button
+                      key={softId}
+                      type="button"
+                      onClick={() => onSelectCourse(softId)}
+                      className="-mx-2.5 flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-[background-color] duration-150 hover:bg-[var(--surface-muted)]/60 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--brand-primary)]"
+                    >
+                      <span className="text-[13px] font-medium text-[var(--text)]">
+                        {softName}
+                      </span>
+                      <span
+                        className={cn(
+                          "shrink-0 text-[13px] font-medium",
+                          softStatusClass
+                        )}
+                      >
+                        {softStatusText}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
         </div>
 
         <div className="space-y-1.5">
@@ -587,10 +811,13 @@ function PanelBody({
         </div>
       </section>
 
-      {/* Rencana sodok */}
+      {/* Rencana IRS Semester Target */}
       <SodokPlanSection
+        targetSem={targetSem}
         plannedItems={plannedItems}
         plannedCredits={plannedCredits}
+        nextCompulsoryCredits={nextCompulsoryCredits}
+        totalNextCredits={totalNextCredits}
         maxSks={maxSks}
         currentIps={currentIps}
         unlockedByPlanCount={unlockedByPlanCount}
@@ -608,8 +835,11 @@ function PanelBody({
 }
 
 interface SodokPlanSectionProps {
+  targetSem: number;
   plannedItems: ReadonlyArray<EvaluatedCurriculumCourse>;
   plannedCredits: number;
+  nextCompulsoryCredits: number;
+  totalNextCredits: number;
   maxSks: number;
   currentIps: number | null;
   unlockedByPlanCount: number;
@@ -624,8 +854,11 @@ interface SodokPlanSectionProps {
 }
 
 function SodokPlanSection({
+  targetSem,
   plannedItems,
   plannedCredits,
+  nextCompulsoryCredits,
+  totalNextCredits,
   maxSks,
   currentIps,
   unlockedByPlanCount,
@@ -640,21 +873,26 @@ function SodokPlanSection({
 }: SodokPlanSectionProps) {
   return (
     <section
-      aria-label="Rencana sodok"
+      aria-label={`Rencana IRS Sem ${targetSem}`}
       className="space-y-3 bg-[var(--surface-muted)]/20 px-5 py-4"
     >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-[14px] font-semibold text-[var(--text)]">
-          Rencana sodok
-        </h3>
-        <span
-          className={cn(
-            "tabular-nums text-[13px] font-semibold",
-            isOverLimit ? "text-[var(--danger)]" : "text-[var(--text)]"
-          )}
-        >
-          {plannedCredits} / {maxSks} SKS
-        </span>
+      <div className="space-y-0.5">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-[14px] font-semibold text-[var(--text)]">
+            Rencana IRS Sem {targetSem}
+          </h3>
+          <span
+            className={cn(
+              "tabular-nums text-[13px] font-semibold",
+              isOverLimit ? "text-[var(--danger)]" : "text-[var(--text)]"
+            )}
+          >
+            {totalNextCredits} / {maxSks} SKS
+          </span>
+        </div>
+        <p className="tabular-nums text-[12px] text-[var(--text-muted)]">
+          Wajib {nextCompulsoryCredits} SKS + Sodok {plannedCredits} SKS
+        </p>
       </div>
 
       <div
@@ -672,8 +910,9 @@ function SodokPlanSection({
 
       {isOverLimit ? (
         <p className="tabular-nums text-[13px] font-medium text-[var(--danger)]">
-          Melebihi batas jatah {maxSks} SKS
-          {currentIps !== null ? ` (IPS ${currentIps.toFixed(2)})` : ""}.
+          Melebihi jatah {maxSks} SKS
+          {currentIps !== null ? ` (IPS ${currentIps.toFixed(2)})` : ""}. Butuh
+          IPS &gt;= 3.50 (24 SKS) atau tunda matkul wajib Sem {targetSem}.
         </p>
       ) : null}
 
@@ -742,7 +981,8 @@ function SodokPlanSection({
         </div>
       ) : (
         <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">
-          Pilih Rencanakan sodok pada matkul di sebelah kiri untuk simulasi SKS.
+          Pilih Rencanakan sodok di Sem {targetSem} pada matkul yang tersedia
+          untuk simulasi SKS.
         </p>
       )}
     </section>
@@ -754,8 +994,13 @@ export function CourseDetailPanel({
   onClose,
   item,
   byId,
+  currentSemester,
+  targetSemester,
   plannedItems,
   plannedCredits,
+  nextSemesterCompulsoryCredits,
+  totalNextSemesterCredits,
+  deferredCompulsoryIds,
   maxSks,
   currentIps,
   unlockedByPlanCount,
@@ -768,10 +1013,15 @@ export function CourseDetailPanel({
   onSelectCourse,
   onToggleManualComplete,
   onTogglePlanSodok,
+  onToggleDeferCompulsory,
   onClearPlan,
   onAddToAccount,
   onBulkAddPlanToAccount,
 }: CourseDetailPanelProps) {
+  const targetSem = targetSemester ?? Math.min(8, (currentSemester ?? 1) + 1);
+  const nextCompulsoryCredits = nextSemesterCompulsoryCredits ?? 0;
+  const totalNextCredits =
+    totalNextSemesterCredits ?? nextCompulsoryCredits + plannedCredits;
   const baseId = useId();
   const desktopTitleId = `${baseId}-desktop-title`;
   const mobileTitleId = `${baseId}-mobile-title`;
@@ -827,8 +1077,12 @@ export function CourseDetailPanel({
   const sharedProps = {
     item,
     byId,
+    targetSem,
     plannedItems,
     plannedCredits,
+    nextCompulsoryCredits,
+    totalNextCredits,
+    deferredCompulsoryIds,
     maxSks,
     currentIps,
     unlockedByPlanCount,
@@ -841,6 +1095,7 @@ export function CourseDetailPanel({
     onSelectCourse,
     onToggleManualComplete,
     onTogglePlanSodok,
+    onToggleDeferCompulsory,
     onClearPlan,
     onAddToAccount,
     onBulkAddPlanToAccount,

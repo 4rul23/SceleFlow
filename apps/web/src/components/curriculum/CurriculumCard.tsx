@@ -6,10 +6,12 @@ import { cn } from "@/lib/utils";
 
 export interface CurriculumCardProps {
   item: EvaluatedCurriculumCourse;
+  currentSemester?: number;
   selected: boolean;
   highlightedRelation: "self" | "prereq" | "unlock" | null;
   dimmed: boolean;
   missingPrereqShortNames: string[];
+  missingSoftPrereqShortNames?: string[];
   onSelect: (courseId: string) => void;
   onHoverChange: (courseId: string | null) => void;
   cardRef?: (el: HTMLElement | null) => void;
@@ -33,9 +35,22 @@ function getGradeColorClass(letterGrade: string): string {
 
 function getStatusLine(
   item: EvaluatedCurriculumCourse,
-  missingPrereqShortNames: string[]
+  missingPrereqShortNames: string[],
+  missingSoftPrereqShortNames: string[]
 ): { text: string; className: string } {
-  const { course, status, missingMinCredits } = item;
+  const {
+    course,
+    status,
+    missingMinCredits,
+    missingMinSemester,
+    isNextSemesterCompulsory,
+    isDeferredCompulsory,
+    isSodokBlockedSem6Plus,
+    offeredTerm,
+    blockedByTermParity,
+    atRiskPrereqIds,
+    failedPrereqIds,
+  } = item;
 
   switch (status) {
     case "completed":
@@ -48,31 +63,89 @@ function getStatusLine(
         text: `${course.code} · Sedang diambil`,
         className: "text-[var(--brand-primary)] font-medium",
       };
-    case "sodok_now":
-      return {
-        text: `${course.code} · Bisa disodok`,
-        className: "text-[var(--brand-primary)] font-medium",
-      };
-    case "sodok_next":
-      return {
-        text: `${course.code} · Buka sem depan`,
-        className: "text-[var(--brand-secondary)] font-medium",
-      };
+    case "sodok":
+      return atRiskPrereqIds.length > 0
+        ? {
+            text: `${course.code} · Sodok (prasyarat D)`,
+            className: "text-amber-600 dark:text-amber-400 font-medium",
+          }
+        : {
+            text: `${course.code} · Bisa disodok`,
+            className: "text-[var(--brand-secondary)] font-medium",
+          };
     case "available":
+      if (isNextSemesterCompulsory) {
+        return {
+          text: `${course.code} · ${isDeferredCompulsory ? "Ditunda (simulasi)" : "Wajib sem depan"}`,
+          className: isDeferredCompulsory
+            ? "text-amber-600 dark:text-amber-400 font-medium"
+            : "text-[var(--text-muted)]",
+        };
+      }
       return {
-        text: `${course.code} · Prasyarat aman`,
+        text: `${course.code} · Tersedia`,
         className: "text-[var(--text-muted)]",
       };
     case "locked": {
+      if (isSodokBlockedSem6Plus) {
+        return {
+          text:
+            missingMinCredits > 0 && course.minCredits
+              ? `${course.code} · Tidak bisa disodok (Sem ${course.recommendedSemester}+, Min ${course.minCredits} SKS)`
+              : `${course.code} · Tidak bisa disodok (Sem ${course.recommendedSemester}+)`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
+      if (blockedByTermParity) {
+        return {
+          text: `${course.code} · Hanya ${offeredTerm === "odd" ? "Gasal" : "Genap"}`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
+      if (failedPrereqIds.length > 0) {
+        return {
+          text: `${course.code} · Prasyarat D/E belum lulus`,
+          className: "text-[var(--danger)] font-medium",
+        };
+      }
+      if (
+        missingPrereqShortNames.length > 0 &&
+        missingSoftPrereqShortNames.length > 0
+      ) {
+        return {
+          text: `${course.code} · Butuh ${missingPrereqShortNames[0]} + prasyarat lunak ${missingSoftPrereqShortNames[0]}`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
       if (missingPrereqShortNames.length > 0) {
         return {
           text: `${course.code} · Butuh ${missingPrereqShortNames.slice(0, 2).join(", ")}`,
           className: "text-[var(--text-muted)]",
         };
       }
+      if (missingSoftPrereqShortNames.length > 0) {
+        return {
+          text: `${course.code} · Prasyarat lunak: ${missingSoftPrereqShortNames.slice(0, 2).join(", ")}`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
+      if (missingMinCredits > 0 && missingMinSemester && course.minSemester && course.minCredits) {
+        return {
+          text: `${course.code} · Minimal ${course.minCredits} SKS · Minimal Sem ${course.minSemester}`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
       if (missingMinCredits > 0) {
         return {
-          text: `${course.code} · Butuh ${missingMinCredits} SKS`,
+          text: course.minCredits
+            ? `${course.code} · Minimal ${course.minCredits} SKS`
+            : `${course.code} · Butuh ${missingMinCredits} SKS`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
+      if (missingMinSemester && course.minSemester) {
+        return {
+          text: `${course.code} · Minimal Sem ${course.minSemester}`,
           className: "text-[var(--text-muted)]",
         };
       }
@@ -168,10 +241,8 @@ const STATUS_SURFACE_CLASSES: Record<CurriculumCourseStatus, string> = {
     "border-[var(--border)] border-l-[var(--success)] bg-[var(--success)]/[0.04]",
   taking:
     "border-[var(--brand-primary)]/35 border-l-[var(--brand-primary)] bg-[var(--brand-aura)]/35",
-  sodok_now:
-    "border-[var(--brand-primary)]/30 border-l-[var(--brand-primary)] bg-[var(--surface)] hover:bg-[var(--brand-aura)]/20",
-  sodok_next:
-    "border-dashed border-[var(--border)] border-l-[var(--brand-secondary)] bg-[var(--surface)] hover:bg-[var(--surface-muted)]/35",
+  sodok:
+    "border-[var(--brand-secondary)]/45 border-l-[var(--brand-secondary)] bg-[var(--surface)] hover:bg-[var(--brand-aura)]/25",
   available:
     "border-[var(--border)] border-l-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)]/35",
   locked:
@@ -184,13 +255,18 @@ export function CurriculumCard({
   highlightedRelation,
   dimmed,
   missingPrereqShortNames,
+  missingSoftPrereqShortNames = [],
   onSelect,
   onHoverChange,
   cardRef,
 }: CurriculumCardProps) {
   const { course, status, matchedAccountCourse, isPlannedSodok } = item;
 
-  const statusLine = getStatusLine(item, missingPrereqShortNames);
+  const statusLine = getStatusLine(
+    item,
+    missingPrereqShortNames,
+    missingSoftPrereqShortNames
+  );
 
   const hasLetterGrade = Boolean(matchedAccountCourse?.letterGrade);
   const hasNumericScore =

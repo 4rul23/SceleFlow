@@ -6,6 +6,7 @@ import {
   getDependencyGraphForCourse,
   getMaxSksFromIps,
   type Course,
+  type CurriculumProgramCatalog,
   type EvaluatedCurriculumCourse,
   type FasilkomProgramKey,
 } from "@ddp/shared";
@@ -31,10 +32,9 @@ export const Route = createFileRoute("/curriculum")({
 
 type StatusFilter =
   | "all"
+  | "sodok"
   | "taking"
   | "completed"
-  | "sodok_now"
-  | "sodok_next"
   | "locked";
 
 type CanvasViewMode = "graph" | "list";
@@ -42,11 +42,13 @@ type CanvasViewMode = "graph" | "list";
 interface StoredCurriculumPlan {
   manualCompletedIds: string[];
   plannedSodokIds: string[];
+  deferredCompulsoryIds: string[];
 }
 
 interface SvgEdge {
   id: string;
   kind: "prereq" | "unlock";
+  isSoft: boolean;
   d: string;
 }
 
@@ -58,10 +60,9 @@ const FILTER_TABS: ReadonlyArray<{
   label: string;
 }> = [
   { key: "all", label: "Semua" },
-  { key: "sodok_now", label: "Bisa Disodok" },
+  { key: "sodok", label: "Bisa Disodok" },
   { key: "taking", label: "Diambil" },
   { key: "completed", label: "Selesai" },
-  { key: "sodok_next", label: "Sodok Berikut" },
   { key: "locked", label: "Terkunci" },
 ];
 
@@ -74,12 +75,20 @@ function getStorageKey(
 
 function readStoredPlan(storageKey: string): StoredCurriculumPlan {
   if (typeof window === "undefined") {
-    return { manualCompletedIds: [], plannedSodokIds: [] };
+    return {
+      manualCompletedIds: [],
+      plannedSodokIds: [],
+      deferredCompulsoryIds: [],
+    };
   }
   try {
     const raw = window.localStorage.getItem(storageKey);
     if (!raw) {
-      return { manualCompletedIds: [], plannedSodokIds: [] };
+      return {
+        manualCompletedIds: [],
+        plannedSodokIds: [],
+        deferredCompulsoryIds: [],
+      };
     }
     const parsed = JSON.parse(raw) as Partial<StoredCurriculumPlan> | null;
     return {
@@ -93,9 +102,18 @@ function readStoredPlan(storageKey: string): StoredCurriculumPlan {
             (id): id is string => typeof id === "string"
           )
         : [],
+      deferredCompulsoryIds: Array.isArray(parsed?.deferredCompulsoryIds)
+        ? parsed.deferredCompulsoryIds.filter(
+            (id): id is string => typeof id === "string"
+          )
+        : [],
     };
   } catch {
-    return { manualCompletedIds: [], plannedSodokIds: [] };
+    return {
+      manualCompletedIds: [],
+      plannedSodokIds: [],
+      deferredCompulsoryIds: [],
+    };
   }
 }
 
@@ -213,10 +231,14 @@ function CurriculumPage() {
   const [plannedSodokIds, setPlannedSodokIds] = useState<Set<string>>(
     () => new Set(readStoredPlan(storageKey).plannedSodokIds)
   );
+  const [deferredCompulsoryIds, setDeferredCompulsoryIds] = useState<
+    Set<string>
+  >(() => new Set(readStoredPlan(storageKey).deferredCompulsoryIds));
   const hydratedKeyRef = useRef<string>(storageKey);
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [viewMode, setViewMode] = useState<CanvasViewMode>("graph");
+  const [showElectives, setShowElectives] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [showDependencyLines, setShowDependencyLines] = useState(true);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
@@ -239,6 +261,7 @@ function CurriculumPage() {
     const stored = readStoredPlan(storageKey);
     setManualCompletedIds(new Set(stored.manualCompletedIds));
     setPlannedSodokIds(new Set(stored.plannedSodokIds));
+    setDeferredCompulsoryIds(new Set(stored.deferredCompulsoryIds));
     setSelectedCourseId(null);
     setHoveredCourseId(null);
     setMobileDetailOpen(false);
@@ -253,7 +276,27 @@ function CurriculumPage() {
     edges: SvgEdge[];
   }>({ width: 0, height: 0, edges: [] });
 
-  const catalog = FASILKOM_CURRICULUM[programKey];
+  const baseCatalog = FASILKOM_CURRICULUM[programKey];
+
+  const electiveCount = useMemo(
+    () =>
+      baseCatalog.courses.filter((course) => course.category === "pilihan")
+        .length,
+    [baseCatalog]
+  );
+
+  const catalog = useMemo<CurriculumProgramCatalog>(
+    () =>
+      showElectives
+        ? baseCatalog
+        : {
+            ...baseCatalog,
+            courses: baseCatalog.courses.filter(
+              (course) => course.category !== "pilihan"
+            ),
+          },
+    [baseCatalog, showElectives]
+  );
 
   const evaluation = useMemo(
     () =>
@@ -263,11 +306,13 @@ function CurriculumPage() {
         currentSemester,
         manualCompletedIds,
         plannedSodokIds,
+        deferredCompulsoryIds,
       }),
     [
       accountCourses,
       catalog,
       currentSemester,
+      deferredCompulsoryIds,
       manualCompletedIds,
       plannedSodokIds,
     ]
@@ -282,7 +327,7 @@ function CurriculumPage() {
 
   const defaultSelectedCourseId = useMemo(() => {
     const firstSodok = evaluation.items.find(
-      (item) => item.status === "sodok_now"
+      (item) => item.status === "sodok"
     );
     if (firstSodok) return firstSodok.course.id;
 
@@ -358,6 +403,7 @@ function CurriculumPage() {
           item.course.shortName,
           item.course.code,
           ...item.course.aliases,
+          ...(item.course.electiveGroup ? [item.course.electiveGroup] : []),
         ];
         const matches = haystacks.some((value) =>
           value.toLowerCase().includes(trimmed)
@@ -394,10 +440,15 @@ function CurriculumPage() {
   );
 
   const persistSets = useCallback(
-    (nextManual: Set<string>, nextPlanned: Set<string>) => {
+    (
+      nextManual: Set<string>,
+      nextPlanned: Set<string>,
+      nextDeferred: Set<string>
+    ) => {
       writeStoredPlan(storageKey, {
         manualCompletedIds: Array.from(nextManual),
         plannedSodokIds: Array.from(nextPlanned),
+        deferredCompulsoryIds: Array.from(nextDeferred),
       });
     },
     [storageKey]
@@ -414,18 +465,18 @@ function CurriculumPage() {
         }
         setPlannedSodokIds((prevPlanned) => {
           if (!next.has(courseId) || !prevPlanned.has(courseId)) {
-            persistSets(next, prevPlanned);
+            persistSets(next, prevPlanned, deferredCompulsoryIds);
             return prevPlanned;
           }
           const nextPlanned = new Set(prevPlanned);
           nextPlanned.delete(courseId);
-          persistSets(next, nextPlanned);
+          persistSets(next, nextPlanned, deferredCompulsoryIds);
           return nextPlanned;
         });
         return next;
       });
     },
-    [persistSets]
+    [deferredCompulsoryIds, persistSets]
   );
 
   const handleTogglePlanSodok = useCallback(
@@ -437,24 +488,41 @@ function CurriculumPage() {
         } else {
           next.add(courseId);
         }
-        persistSets(manualCompletedIds, next);
+        persistSets(manualCompletedIds, next, deferredCompulsoryIds);
         return next;
       });
     },
-    [manualCompletedIds, persistSets]
+    [deferredCompulsoryIds, manualCompletedIds, persistSets]
+  );
+
+  const handleToggleDeferCompulsory = useCallback(
+    (courseId: string) => {
+      setDeferredCompulsoryIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(courseId)) {
+          next.delete(courseId);
+        } else {
+          next.add(courseId);
+        }
+        persistSets(manualCompletedIds, plannedSodokIds, next);
+        return next;
+      });
+    },
+    [manualCompletedIds, persistSets, plannedSodokIds]
   );
 
   const handleClearPlanned = useCallback(() => {
     const empty = new Set<string>();
     setPlannedSodokIds(empty);
-    persistSets(manualCompletedIds, empty);
-  }, [manualCompletedIds, persistSets]);
+    persistSets(manualCompletedIds, empty, deferredCompulsoryIds);
+  }, [deferredCompulsoryIds, manualCompletedIds, persistSets]);
 
   const handleResetPlan = useCallback(() => {
     const empty = new Set<string>();
     setManualCompletedIds(empty);
     setPlannedSodokIds(empty);
-    persistSets(empty, empty);
+    setDeferredCompulsoryIds(empty);
+    persistSets(empty, empty, empty);
     setFeedbackMessage({
       tone: "info",
       text: "Rencana lokal dan penandaan selesai manual telah direset.",
@@ -490,7 +558,7 @@ function CurriculumPage() {
         if (!prev.has(courseId)) return prev;
         const next = new Set(prev);
         next.delete(courseId);
-        persistSets(manualCompletedIds, next);
+        persistSets(manualCompletedIds, next, deferredCompulsoryIds);
         return next;
       });
       await Promise.all([
@@ -534,7 +602,7 @@ function CurriculumPage() {
         for (const id of addedIds) {
           next.delete(id);
         }
-        persistSets(manualCompletedIds, next);
+        persistSets(manualCompletedIds, next, deferredCompulsoryIds);
         return next;
       });
       await Promise.all([
@@ -604,14 +672,21 @@ function CurriculumPage() {
 
     const containerRect = container.getBoundingClientRect();
     const activeRect = activeEl.getBoundingClientRect();
+    const activeCourse = byId[activeFocusId]?.course;
     const nextEdges: SvgEdge[] = [];
 
     for (const prereqId of directPrereqSet) {
       const prereqEl = cardElementsRef.current.get(prereqId);
       if (!prereqEl) continue;
+      const isSoft = Boolean(
+        activeCourse &&
+          !activeCourse.prerequisites.includes(prereqId) &&
+          activeCourse.softPrerequisites?.includes(prereqId)
+      );
       nextEdges.push({
         id: `prereq-${prereqId}-${activeFocusId}`,
         kind: "prereq",
+        isSoft,
         d: buildConnectorPath(
           containerRect,
           prereqEl.getBoundingClientRect(),
@@ -623,9 +698,16 @@ function CurriculumPage() {
     for (const unlockId of directUnlockSet) {
       const unlockEl = cardElementsRef.current.get(unlockId);
       if (!unlockEl) continue;
+      const unlockCourse = byId[unlockId]?.course;
+      const isSoft = Boolean(
+        unlockCourse &&
+          !unlockCourse.prerequisites.includes(activeFocusId) &&
+          unlockCourse.softPrerequisites?.includes(activeFocusId)
+      );
       nextEdges.push({
         id: `unlock-${activeFocusId}-${unlockId}`,
         kind: "unlock",
+        isSoft,
         d: buildConnectorPath(
           containerRect,
           activeRect,
@@ -641,6 +723,7 @@ function CurriculumPage() {
     });
   }, [
     activeFocusId,
+    byId,
     directPrereqSet,
     directUnlockSet,
     showDependencyLines,
@@ -676,11 +759,14 @@ function CurriculumPage() {
     filteredCourseIds,
     programKey,
     currentSemester,
+    showElectives,
     viewMode,
   ]);
 
   const hasLocalEdits =
-    manualCompletedIds.size > 0 || plannedSodokIds.size > 0;
+    manualCompletedIds.size > 0 ||
+    plannedSodokIds.size > 0 ||
+    deferredCompulsoryIds.size > 0;
   const progressPercent = Math.min(
     100,
     Math.round(
@@ -698,16 +784,48 @@ function CurriculumPage() {
   const visibleSemesterCount = useMemo(
     () =>
       SEMESTER_NUMBERS.filter((sem) =>
-        (bySemester[sem] ?? []).some((item) =>
-          filteredCourseIds.has(item.course.id)
+        (bySemester[sem] ?? []).some(
+          (item) =>
+            item.course.category !== "pilihan" &&
+            filteredCourseIds.has(item.course.id)
         )
       ).length,
     [bySemester, filteredCourseIds]
   );
 
+  const visibleElectiveGroups = useMemo(() => {
+    if (!showElectives) return [];
+    const groups = new Map<string, EvaluatedCurriculumCourse[]>();
+    for (const item of filteredItems) {
+      if (item.course.category !== "pilihan") continue;
+      const groupName = item.course.electiveGroup ?? "Lainnya";
+      const bucket = groups.get(groupName);
+      if (bucket) {
+        bucket.push(item);
+      } else {
+        groups.set(groupName, [item]);
+      }
+    }
+    return Array.from(groups.entries()).map(([groupName, groupItems]) => ({
+      groupName,
+      items: groupItems,
+    }));
+  }, [filteredItems, showElectives]);
+
+  const hasVisibleListContent =
+    visibleSemesterCount > 0 || visibleElectiveGroups.length > 0;
+
   const getMissingPrereqShortNames = useCallback(
     (item: EvaluatedCurriculumCourse) =>
       item.missingPrereqIds.map(
+        (id) => byId[id]?.course.shortName ?? id.toUpperCase()
+      ),
+    [byId]
+  );
+
+  const getMissingSoftPrereqShortNames = useCallback(
+    (item: EvaluatedCurriculumCourse) =>
+      item.missingSoftPrereqIds.map(
         (id) => byId[id]?.course.shortName ?? id.toUpperCase()
       ),
     [byId]
@@ -739,7 +857,7 @@ function CurriculumPage() {
     setViewMode("list");
     if (!selectedCourseId || !byId[selectedCourseId]) {
       const firstMatchSodok = filteredItems.find(
-        (item) => item.status === "sodok_now"
+        (item) => item.status === "sodok"
       );
       const nextId =
         firstMatchSodok?.course.id ??
@@ -768,7 +886,8 @@ function CurriculumPage() {
   }
 
   const isOverSodokLimit =
-    ipsStats.maxSks > 0 && summary.plannedSodokCredits > ipsStats.maxSks;
+    ipsStats.maxSks > 0 &&
+    summary.totalNextSemesterPlannedCredits > ipsStats.maxSks;
   const trimmedSearch = searchTerm.trim();
 
   const canvasToolbar = (
@@ -917,6 +1036,23 @@ function CurriculumPage() {
             </div>
           ) : null}
 
+          {electiveCount > 0 ? (
+            <button
+              type="button"
+              data-testid="toggle-electives"
+              aria-pressed={showElectives}
+              onClick={() => setShowElectives((prev) => !prev)}
+              className={cn(
+                "inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border px-3 text-[13px] font-semibold transition-[background-color,border-color,color] duration-150 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]",
+                showElectives
+                  ? "border-[var(--brand-primary)]/50 bg-[var(--brand-aura)]/60 text-[var(--brand-primary)]"
+                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)]/50 hover:text-[var(--text)]"
+              )}
+            >
+              <span>Matkul Pilihan ({electiveCount})</span>
+            </button>
+          ) : null}
+
           {viewMode === "list" ? (
             <button
               type="button"
@@ -978,14 +1114,28 @@ function CurriculumPage() {
               aria-hidden="true"
               className="h-2 w-2 rounded-full bg-[var(--brand-secondary)]"
             />
-            Disodok
+            Bisa disodok
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span
               aria-hidden="true"
-              className="h-2 w-2 rounded-full border border-dashed border-[var(--brand-secondary)]"
+              className="h-2 w-2 rounded-full bg-[var(--text-muted)]/60"
             />
-            Buka sem depan
+            Wajib sem depan
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <svg aria-hidden="true" viewBox="0 0 18 6" className="h-1.5 w-4">
+              <line
+                x1="0"
+                y1="3"
+                x2="18"
+                y2="3"
+                stroke="var(--text-muted)"
+                strokeWidth="1.75"
+                strokeDasharray="4 3"
+              />
+            </svg>
+            Prasyarat lunak
           </span>
         </div>
       </div>
@@ -1014,9 +1164,9 @@ function CurriculumPage() {
           <div
             role="group"
             aria-label="Pilih program studi Fasilkom"
-            className="inline-flex h-10 items-center rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/75 p-1"
+            className="inline-flex min-h-10 max-w-full flex-wrap items-center gap-0.5 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/75 p-1"
           >
-            {(["ilkom", "si"] as const).map((key) => {
+            {(["ilkom", "si", "ai"] as const).map((key) => {
               const active = programKey === key;
               return (
                 <button
@@ -1025,7 +1175,7 @@ function CurriculumPage() {
                   aria-pressed={active}
                   onClick={() => setProgramOverride(key)}
                   className={cn(
-                    "h-8 cursor-pointer rounded-lg px-3.5 text-[13px] font-semibold transition-[background-color,color,box-shadow] duration-150 motion-reduce:transition-none",
+                    "min-h-8 cursor-pointer rounded-lg px-3 py-1 text-[13px] font-semibold transition-[background-color,color,box-shadow] duration-150 motion-reduce:transition-none",
                     active
                       ? "bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(15,23,42,0.08)]"
                       : "text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -1124,11 +1274,11 @@ function CurriculumPage() {
           {/* Cell 3: Bisa Disodok (filter button) */}
           <button
             type="button"
-            onClick={() => toggleStatFilter("sodok_now")}
-            aria-pressed={statusFilter === "sodok_now"}
+            onClick={() => toggleStatFilter("sodok")}
+            aria-pressed={statusFilter === "sodok"}
             className={cn(
               "flex cursor-pointer flex-col items-start border-r border-[var(--border)]/70 px-5 py-4 text-left transition-[background-color] duration-150 motion-reduce:transition-none",
-              statusFilter === "sodok_now"
+              statusFilter === "sodok"
                 ? "bg-[var(--brand-aura)]/45"
                 : "hover:bg-[var(--surface-muted)]/45"
             )}
@@ -1136,7 +1286,7 @@ function CurriculumPage() {
             <span
               className={cn(
                 "text-[13px] font-medium",
-                statusFilter === "sodok_now"
+                statusFilter === "sodok"
                   ? "text-[var(--brand-secondary)]"
                   : "text-[var(--text-muted)]"
               )}
@@ -1145,21 +1295,22 @@ function CurriculumPage() {
             </span>
             <span className="mt-1 flex items-baseline gap-1.5 tabular-nums">
               <span className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--brand-secondary)]">
-                {summary.sodokNowCount}
+                {summary.sodokCount}
               </span>
               <span className="text-[13px] font-medium text-[var(--text-muted)]">
                 matkul
               </span>
             </span>
             <span className="mt-1 tabular-nums text-[13px] text-[var(--text-muted)]">
-              +{summary.sodokNextCount} buka sem depan
+              Untuk IRS Sem {summary.targetSemester} (
+              {summary.targetSemester % 2 === 0 ? "Genap" : "Gasal"})
             </span>
           </button>
 
-          {/* Cell 4: Jatah SKS Sem Depan */}
+          {/* Cell 4: Jatah SKS Sem Target */}
           <div className="px-5 py-4">
             <p className="text-[13px] font-medium text-[var(--text-muted)]">
-              Jatah SKS Sem Depan
+              Jatah SKS Sem {summary.targetSemester}
             </p>
             <p className="mt-1 flex items-baseline gap-1.5 tabular-nums">
               <span className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--text)]">
@@ -1170,9 +1321,9 @@ function CurriculumPage() {
               </span>
             </p>
             <p className="mt-1 tabular-nums text-[13px] text-[var(--text-muted)]">
-              {ipsStats.ips !== null
-                ? `Berdasarkan IPS ${ipsStats.ips.toFixed(2)}`
-                : "Batas standar semester"}
+              {summary.nextSemesterCompulsoryCredits > ipsStats.maxSks
+                ? `Kurang ${summary.nextSemesterCompulsoryCredits - ipsStats.maxSks} SKS untuk wajib`
+                : `Wajib ${summary.nextSemesterCompulsoryCredits} SKS · Sisa ${Math.max(0, ipsStats.maxSks - summary.nextSemesterCompulsoryCredits)} SKS`}
             </p>
           </div>
         </div>
@@ -1269,8 +1420,13 @@ function CurriculumPage() {
               variant="floating"
               item={selectedItem}
               byId={byId}
+              currentSemester={currentSemester}
+              targetSemester={summary.targetSemester}
               plannedItems={plannedSodokItems}
               plannedCredits={summary.plannedSodokCredits}
+              nextSemesterCompulsoryCredits={summary.nextSemesterCompulsoryCredits}
+              totalNextSemesterCredits={summary.totalNextSemesterPlannedCredits}
+              deferredCompulsoryIds={deferredCompulsoryIds}
               maxSks={ipsStats.maxSks}
               currentIps={ipsStats.ips}
               unlockedByPlanCount={summary.unlockedNextSemesterCount}
@@ -1294,6 +1450,7 @@ function CurriculumPage() {
               }
               onToggleManualComplete={handleToggleManualComplete}
               onTogglePlanSodok={handleTogglePlanSodok}
+              onToggleDeferCompulsory={handleToggleDeferCompulsory}
               onClearPlan={handleClearPlanned}
               onAddToAccount={(item, asCurrentSemester) =>
                 addSingleMutation.mutate({ item, asCurrentSemester })
@@ -1301,16 +1458,16 @@ function CurriculumPage() {
               onBulkAddPlanToAccount={handleBulkAddToAccount}
             />
 
-            {/* Floating Bottom-Right Rencana Sodok Tray (desktop, when no course selected) */}
+            {/* Floating Bottom-Right Rencana IRS Tray (desktop, when no course selected) */}
             {selectedItem === null ? (
               <aside
-                aria-label="Ringkasan rencana sodok"
+                aria-label={`Ringkasan rencana IRS Sem ${summary.targetSemester}`}
                 data-testid="floating-sodok-tray"
-                className="card-studio !rounded-2xl absolute right-4 bottom-4 z-10 hidden max-w-[380px] border border-[var(--border)] px-3.5 py-2.5 lg:block"
+                className="card-studio !rounded-2xl absolute right-4 bottom-4 z-10 hidden max-w-[390px] border border-[var(--border)] px-3.5 py-2.5 lg:block"
               >
                 <div className="flex items-center justify-between gap-4">
                   <span className="text-[13px] font-semibold text-[var(--text)]">
-                    Rencana Sodok
+                    Rencana IRS Sem {summary.targetSemester}
                   </span>
                   <div className="flex items-center gap-2.5">
                     <span
@@ -1321,7 +1478,7 @@ function CurriculumPage() {
                           : "text-[var(--text-muted)]"
                       )}
                     >
-                      {summary.plannedSodokCredits} / {ipsStats.maxSks} SKS
+                      {summary.totalNextSemesterPlannedCredits} / {ipsStats.maxSks} SKS
                     </span>
                     {plannedSodokItems.length > 0 ? (
                       <button
@@ -1334,6 +1491,18 @@ function CurriculumPage() {
                     ) : null}
                   </div>
                 </div>
+
+                <p className="mt-1 tabular-nums text-[12px] text-[var(--text-muted)]">
+                  Wajib {summary.nextSemesterCompulsoryCredits} SKS + Sodok{" "}
+                  {summary.plannedSodokCredits} SKS
+                </p>
+
+                {isOverSodokLimit ? (
+                  <p className="mt-1 text-[12px] font-medium leading-snug text-[var(--danger)]">
+                    Melebihi jatah {ipsStats.maxSks} SKS. Butuh IPS &gt;= 3.50
+                    (24 SKS) atau tunda matkul wajib.
+                  </p>
+                ) : null}
 
                 {plannedSodokItems.length > 0 ? (
                   <div className="mt-2 flex max-h-[84px] flex-wrap gap-1.5 overflow-y-auto">
@@ -1354,8 +1523,8 @@ function CurriculumPage() {
                     ))}
                   </div>
                 ) : (
-                  <p className="mt-1 text-[13px] text-[var(--text-muted)]">
-                    Klik matkul di peta untuk simulasi rencana sodok.
+                  <p className="mt-1 text-[12px] text-[var(--text-muted)]">
+                    Klik matkul di peta untuk simulasi sodok atau tunda wajib.
                   </p>
                 )}
               </aside>
@@ -1411,6 +1580,7 @@ function CurriculumPage() {
                     <path
                       key={edge.id}
                       data-edge-kind={edge.kind}
+                      data-edge-soft={edge.isSoft ? "true" : "false"}
                       d={edge.d}
                       fill="none"
                       stroke={
@@ -1419,7 +1589,8 @@ function CurriculumPage() {
                           : "var(--success)"
                       }
                       strokeWidth={hoveredCourseId ? 2 : 1.5}
-                      strokeLinecap="round"
+                      strokeDasharray={edge.isSoft ? "6 4" : undefined}
+                      strokeLinecap={edge.isSoft ? "butt" : "round"}
                       strokeOpacity={hoveredCourseId ? 0.85 : 0.38}
                       markerEnd={
                         edge.kind === "prereq"
@@ -1431,7 +1602,7 @@ function CurriculumPage() {
                 </svg>
               ) : null}
 
-              {visibleSemesterCount === 0 ? (
+              {!hasVisibleListContent ? (
                 <div className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
                   <p className="text-[14px] font-medium text-[var(--text)]">
                     Tidak ada mata kuliah yang cocok dengan filter atau
@@ -1451,7 +1622,9 @@ function CurriculumPage() {
               ) : (
                 <div className="divide-y divide-[var(--border)]/65">
                   {SEMESTER_NUMBERS.map((sem) => {
-                    const allSemCourses = bySemester[sem] ?? [];
+                    const allSemCourses = (bySemester[sem] ?? []).filter(
+                      (item) => item.course.category !== "pilihan"
+                    );
                     const visibleSemCourses = allSemCourses.filter((item) =>
                       filteredCourseIds.has(item.course.id)
                     );
@@ -1516,10 +1689,14 @@ function CurriculumPage() {
                               <CurriculumCard
                                 key={id}
                                 item={item}
+                                currentSemester={currentSemester}
                                 selected={resolvedSelectedId === id}
                                 highlightedRelation={highlightedRelation}
                                 dimmed={dimmed}
                                 missingPrereqShortNames={getMissingPrereqShortNames(
+                                  item
+                                )}
+                                missingSoftPrereqShortNames={getMissingSoftPrereqShortNames(
                                   item
                                 )}
                                 onSelect={(courseId) =>
@@ -1534,6 +1711,88 @@ function CurriculumPage() {
                       </div>
                     );
                   })}
+
+                  {showElectives && visibleElectiveGroups.length > 0 ? (
+                    <div
+                      data-section="pilihan"
+                      className="space-y-5 px-4 py-5 sm:px-5"
+                    >
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+                          Mata Kuliah Pilihan
+                        </h2>
+                        <span className="tabular-nums text-[13px] text-[var(--text-muted)]">
+                          {visibleElectiveGroups.reduce(
+                            (sum, group) => sum + group.items.length,
+                            0
+                          )}{" "}
+                          matkul
+                        </span>
+                      </div>
+
+                      <div className="space-y-5">
+                        {visibleElectiveGroups.map((group) => (
+                          <div
+                            key={group.groupName}
+                            className="flex flex-col gap-3 md:flex-row md:gap-5"
+                          >
+                            <div className="flex shrink-0 items-baseline justify-between md:w-36 md:flex-col md:justify-start md:gap-0.5 md:pt-1">
+                              <span className="text-[13px] font-semibold leading-snug text-[var(--text)]">
+                                {group.groupName}
+                              </span>
+                              <span className="tabular-nums text-[13px] text-[var(--text-muted)]">
+                                {group.items.length} matkul
+                              </span>
+                            </div>
+
+                            <div className="relative z-20 grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+                              {group.items.map((item) => {
+                                const id = item.course.id;
+                                const highlightedRelation:
+                                  | "self"
+                                  | "prereq"
+                                  | "unlock"
+                                  | null = !hoveredCourseId
+                                  ? null
+                                  : hoveredCourseId === id
+                                    ? "self"
+                                    : directPrereqSet.has(id)
+                                      ? "prereq"
+                                      : directUnlockSet.has(id)
+                                        ? "unlock"
+                                        : null;
+                                const dimmed =
+                                  allRelatedSet !== null &&
+                                  !allRelatedSet.has(id);
+
+                                return (
+                                  <CurriculumCard
+                                    key={id}
+                                    item={item}
+                                    currentSemester={currentSemester}
+                                    selected={resolvedSelectedId === id}
+                                    highlightedRelation={highlightedRelation}
+                                    dimmed={dimmed}
+                                    missingPrereqShortNames={getMissingPrereqShortNames(
+                                      item
+                                    )}
+                                    missingSoftPrereqShortNames={getMissingSoftPrereqShortNames(
+                                      item
+                                    )}
+                                    onSelect={(courseId) =>
+                                      handleSelectCourse(courseId, true)
+                                    }
+                                    onHoverChange={setHoveredCourseId}
+                                    cardRef={registerCardRef(id)}
+                                  />
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               )}
             </div>
@@ -1544,8 +1803,13 @@ function CurriculumPage() {
             variant="docked"
             item={selectedItem}
             byId={byId}
+            currentSemester={currentSemester}
+            targetSemester={summary.targetSemester}
             plannedItems={plannedSodokItems}
             plannedCredits={summary.plannedSodokCredits}
+            nextSemesterCompulsoryCredits={summary.nextSemesterCompulsoryCredits}
+            totalNextSemesterCredits={summary.totalNextSemesterPlannedCredits}
+            deferredCompulsoryIds={deferredCompulsoryIds}
             maxSks={ipsStats.maxSks}
             currentIps={ipsStats.ips}
             unlockedByPlanCount={summary.unlockedNextSemesterCount}
@@ -1564,6 +1828,7 @@ function CurriculumPage() {
             }}
             onToggleManualComplete={handleToggleManualComplete}
             onTogglePlanSodok={handleTogglePlanSodok}
+            onToggleDeferCompulsory={handleToggleDeferCompulsory}
             onClearPlan={handleClearPlanned}
             onAddToAccount={(item, asCurrentSemester) =>
               addSingleMutation.mutate({ item, asCurrentSemester })
