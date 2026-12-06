@@ -10,3 +10,4 @@ apps/web/src/routeTree.gen.ts
 __pycache__/
 *.pyc
 .pytest_cache/
+.agents/
