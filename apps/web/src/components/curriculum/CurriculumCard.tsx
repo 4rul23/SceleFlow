@@ -10,6 +10,7 @@ export interface CurriculumCardProps {
   highlightedRelation: "self" | "prereq" | "unlock" | null;
   dimmed: boolean;
   missingPrereqShortNames: string[];
+  missingSoftPrereqShortNames?: string[];
   onSelect: (courseId: string) => void;
   onHoverChange: (courseId: string | null) => void;
   cardRef?: (el: HTMLElement | null) => void;
@@ -33,9 +34,10 @@ function getGradeColorClass(letterGrade: string): string {
 
 function getStatusLine(
   item: EvaluatedCurriculumCourse,
-  missingPrereqShortNames: string[]
+  missingPrereqShortNames: string[],
+  missingSoftPrereqShortNames: string[]
 ): { text: string; className: string } {
-  const { course, status, missingMinCredits } = item;
+  const { course, status, missingMinCredits, missingMinSemester } = item;
 
   switch (status) {
     case "completed":
@@ -64,15 +66,44 @@ function getStatusLine(
         className: "text-[var(--text-muted)]",
       };
     case "locked": {
+      if (
+        missingPrereqShortNames.length > 0 &&
+        missingSoftPrereqShortNames.length > 0
+      ) {
+        return {
+          text: `${course.code} · Butuh ${missingPrereqShortNames[0]} + prasyarat lunak ${missingSoftPrereqShortNames[0]}`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
       if (missingPrereqShortNames.length > 0) {
         return {
           text: `${course.code} · Butuh ${missingPrereqShortNames.slice(0, 2).join(", ")}`,
           className: "text-[var(--text-muted)]",
         };
       }
+      if (missingSoftPrereqShortNames.length > 0) {
+        return {
+          text: `${course.code} · Prasyarat lunak: ${missingSoftPrereqShortNames.slice(0, 2).join(", ")}`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
+      if (missingMinCredits > 0 && missingMinSemester && course.minSemester && course.minCredits) {
+        return {
+          text: `${course.code} · Minimal ${course.minCredits} SKS · Minimal Sem ${course.minSemester}`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
       if (missingMinCredits > 0) {
         return {
-          text: `${course.code} · Butuh ${missingMinCredits} SKS`,
+          text: course.minCredits
+            ? `${course.code} · Minimal ${course.minCredits} SKS`
+            : `${course.code} · Butuh ${missingMinCredits} SKS`,
+          className: "text-[var(--text-muted)]",
+        };
+      }
+      if (missingMinSemester && course.minSemester) {
+        return {
+          text: `${course.code} · Minimal Sem ${course.minSemester}`,
           className: "text-[var(--text-muted)]",
         };
       }
@@ -184,13 +215,18 @@ export function CurriculumCard({
   highlightedRelation,
   dimmed,
   missingPrereqShortNames,
+  missingSoftPrereqShortNames = [],
   onSelect,
   onHoverChange,
   cardRef,
 }: CurriculumCardProps) {
   const { course, status, matchedAccountCourse, isPlannedSodok } = item;
 
-  const statusLine = getStatusLine(item, missingPrereqShortNames);
+  const statusLine = getStatusLine(
+    item,
+    missingPrereqShortNames,
+    missingSoftPrereqShortNames
+  );
 
   const hasLetterGrade = Boolean(matchedAccountCourse?.letterGrade);
   const hasNumericScore =

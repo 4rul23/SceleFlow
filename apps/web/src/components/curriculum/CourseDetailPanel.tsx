@@ -265,13 +265,19 @@ function PanelBody({
     isPlannedSodok,
     metPrereqIds,
     takingPrereqIds,
+    metSoftPrereqIds,
+    takingSoftPrereqIds,
     missingMinCredits,
+    missingMinSemester,
     unlocksIds,
   } = item;
 
   const statusDetail = STATUS_DETAILS[status];
+  const softPrereqs = course.softPrerequisites ?? [];
   const metSet = new Set(metPrereqIds);
   const takingSet = new Set(takingPrereqIds);
+  const metSoftSet = new Set(metSoftPrereqIds);
+  const takingSoftSet = new Set(takingSoftPrereqIds);
   const canPlanSodok = status !== "completed" && status !== "taking";
 
   return (
@@ -306,6 +312,12 @@ function PanelBody({
         <p className="mt-2 text-[14px] leading-relaxed text-[var(--text-muted)]">
           {course.description}
         </p>
+
+        {course.category === "pilihan" && course.electiveGroup ? (
+          <p className="mt-1.5 text-[13px] text-[var(--text-muted)]">
+            Kelompok: {course.electiveGroup}
+          </p>
+        ) : null}
 
         <p className={cn("mt-2.5 text-[13px] font-medium", statusDetail.className)}>
           {statusDetail.label}
@@ -456,33 +468,50 @@ function PanelBody({
         aria-label="Prasyarat dan Kelanjutan"
         className="space-y-4 px-5 py-4"
       >
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <h3 className="text-[13px] font-semibold text-[var(--text)]">
               Prasyarat
             </h3>
-            {course.minCredits ? (
-              <span
-                className={cn(
-                  "tabular-nums text-[13px] font-medium",
-                  missingMinCredits > 0
-                    ? "text-[var(--danger)]"
-                    : "text-[var(--success)]"
-                )}
-              >
-                Min. {course.minCredits} SKS
-                {missingMinCredits > 0
-                  ? ` (Kurang ${missingMinCredits})`
-                  : " (Terpenuhi)"}
-              </span>
+            {course.minCredits || course.minSemester ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums text-[13px] font-medium">
+                {course.minCredits ? (
+                  <span
+                    className={cn(
+                      missingMinCredits > 0
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--success)]"
+                    )}
+                  >
+                    Minimal {course.minCredits} SKS
+                    {missingMinCredits > 0
+                      ? ` (Kurang ${missingMinCredits})`
+                      : " (Terpenuhi)"}
+                  </span>
+                ) : null}
+                {course.minSemester ? (
+                  <span
+                    className={cn(
+                      missingMinSemester
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--success)]"
+                    )}
+                  >
+                    Minimal Sem {course.minSemester}
+                    {missingMinSemester ? " (Belum)" : " (Terpenuhi)"}
+                  </span>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
-          {course.prerequisites.length === 0 ? (
+          {course.prerequisites.length === 0 && softPrereqs.length === 0 ? (
             <p className="text-[13px] text-[var(--text-muted)]">
               Tidak ada prasyarat mata kuliah.
             </p>
-          ) : (
+          ) : null}
+
+          {course.prerequisites.length > 0 ? (
             <div className="flex flex-col">
               {course.prerequisites.map((prereqId) => {
                 const prereqItem = byId[prereqId];
@@ -526,7 +555,81 @@ function PanelBody({
                 );
               })}
             </div>
-          )}
+          ) : null}
+
+          {softPrereqs.length > 0 ? (
+            <div
+              className={cn(
+                "space-y-1",
+                course.prerequisites.length > 0 &&
+                  "mt-2 border-t border-dashed border-[var(--border)]/80 pt-2.5"
+              )}
+            >
+              <div className="flex items-center gap-2">
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 20 6"
+                  className="h-1.5 w-5 shrink-0"
+                >
+                  <line
+                    x1="0"
+                    y1="3"
+                    x2="20"
+                    y2="3"
+                    stroke="var(--text-muted)"
+                    strokeWidth="1.75"
+                    strokeDasharray="4 3"
+                  />
+                </svg>
+                <span className="text-[13px] font-medium text-[var(--text-muted)]">
+                  Prasyarat lunak (cukup pernah ambil)
+                </span>
+              </div>
+              <div className="flex flex-col">
+                {softPrereqs.map((softId) => {
+                  const softItem = byId[softId];
+                  const softName = softItem
+                    ? softItem.course.name
+                    : softId.toUpperCase();
+                  const isMet = metSoftSet.has(softId);
+                  const isTaking = takingSoftSet.has(softId);
+
+                  const softStatusText = isMet
+                    ? "Terpenuhi"
+                    : isTaking
+                      ? "Diambil"
+                      : "Belum";
+
+                  const softStatusClass = isMet
+                    ? "text-[var(--success)]"
+                    : isTaking
+                      ? "text-[var(--brand-primary)]"
+                      : "text-[var(--text-muted)]";
+
+                  return (
+                    <button
+                      key={softId}
+                      type="button"
+                      onClick={() => onSelectCourse(softId)}
+                      className="-mx-2.5 flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-[background-color] duration-150 hover:bg-[var(--surface-muted)]/60 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--brand-primary)]"
+                    >
+                      <span className="text-[13px] font-medium text-[var(--text)]">
+                        {softName}
+                      </span>
+                      <span
+                        className={cn(
+                          "shrink-0 text-[13px] font-medium",
+                          softStatusClass
+                        )}
+                      >
+                        {softStatusText}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
         </div>
 
         <div className="space-y-1.5">

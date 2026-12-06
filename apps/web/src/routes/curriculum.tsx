@@ -6,6 +6,7 @@ import {
   getDependencyGraphForCourse,
   getMaxSksFromIps,
   type Course,
+  type CurriculumProgramCatalog,
   type EvaluatedCurriculumCourse,
   type FasilkomProgramKey,
 } from "@ddp/shared";
@@ -47,6 +48,7 @@ interface StoredCurriculumPlan {
 interface SvgEdge {
   id: string;
   kind: "prereq" | "unlock";
+  isSoft: boolean;
   d: string;
 }
 
@@ -217,6 +219,7 @@ function CurriculumPage() {
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [viewMode, setViewMode] = useState<CanvasViewMode>("graph");
+  const [showElectives, setShowElectives] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [showDependencyLines, setShowDependencyLines] = useState(true);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
@@ -253,7 +256,27 @@ function CurriculumPage() {
     edges: SvgEdge[];
   }>({ width: 0, height: 0, edges: [] });
 
-  const catalog = FASILKOM_CURRICULUM[programKey];
+  const baseCatalog = FASILKOM_CURRICULUM[programKey];
+
+  const electiveCount = useMemo(
+    () =>
+      baseCatalog.courses.filter((course) => course.category === "pilihan")
+        .length,
+    [baseCatalog]
+  );
+
+  const catalog = useMemo<CurriculumProgramCatalog>(
+    () =>
+      showElectives
+        ? baseCatalog
+        : {
+            ...baseCatalog,
+            courses: baseCatalog.courses.filter(
+              (course) => course.category !== "pilihan"
+            ),
+          },
+    [baseCatalog, showElectives]
+  );
 
   const evaluation = useMemo(
     () =>
@@ -358,6 +381,7 @@ function CurriculumPage() {
           item.course.shortName,
           item.course.code,
           ...item.course.aliases,
+          ...(item.course.electiveGroup ? [item.course.electiveGroup] : []),
         ];
         const matches = haystacks.some((value) =>
           value.toLowerCase().includes(trimmed)
@@ -604,14 +628,21 @@ function CurriculumPage() {
 
     const containerRect = container.getBoundingClientRect();
     const activeRect = activeEl.getBoundingClientRect();
+    const activeCourse = byId[activeFocusId]?.course;
     const nextEdges: SvgEdge[] = [];
 
     for (const prereqId of directPrereqSet) {
       const prereqEl = cardElementsRef.current.get(prereqId);
       if (!prereqEl) continue;
+      const isSoft = Boolean(
+        activeCourse &&
+          !activeCourse.prerequisites.includes(prereqId) &&
+          activeCourse.softPrerequisites?.includes(prereqId)
+      );
       nextEdges.push({
         id: `prereq-${prereqId}-${activeFocusId}`,
         kind: "prereq",
+        isSoft,
         d: buildConnectorPath(
           containerRect,
           prereqEl.getBoundingClientRect(),
@@ -623,9 +654,16 @@ function CurriculumPage() {
     for (const unlockId of directUnlockSet) {
       const unlockEl = cardElementsRef.current.get(unlockId);
       if (!unlockEl) continue;
+      const unlockCourse = byId[unlockId]?.course;
+      const isSoft = Boolean(
+        unlockCourse &&
+          !unlockCourse.prerequisites.includes(activeFocusId) &&
+          unlockCourse.softPrerequisites?.includes(activeFocusId)
+      );
       nextEdges.push({
         id: `unlock-${activeFocusId}-${unlockId}`,
         kind: "unlock",
+        isSoft,
         d: buildConnectorPath(
           containerRect,
           activeRect,
@@ -641,6 +679,7 @@ function CurriculumPage() {
     });
   }, [
     activeFocusId,
+    byId,
     directPrereqSet,
     directUnlockSet,
     showDependencyLines,
@@ -676,6 +715,7 @@ function CurriculumPage() {
     filteredCourseIds,
     programKey,
     currentSemester,
+    showElectives,
     viewMode,
   ]);
 
@@ -698,16 +738,48 @@ function CurriculumPage() {
   const visibleSemesterCount = useMemo(
     () =>
       SEMESTER_NUMBERS.filter((sem) =>
-        (bySemester[sem] ?? []).some((item) =>
-          filteredCourseIds.has(item.course.id)
+        (bySemester[sem] ?? []).some(
+          (item) =>
+            item.course.category !== "pilihan" &&
+            filteredCourseIds.has(item.course.id)
         )
       ).length,
     [bySemester, filteredCourseIds]
   );
 
+  const visibleElectiveGroups = useMemo(() => {
+    if (!showElectives) return [];
+    const groups = new Map<string, EvaluatedCurriculumCourse[]>();
+    for (const item of filteredItems) {
+      if (item.course.category !== "pilihan") continue;
+      const groupName = item.course.electiveGroup ?? "Lainnya";
+      const bucket = groups.get(groupName);
+      if (bucket) {
+        bucket.push(item);
+      } else {
+        groups.set(groupName, [item]);
+      }
+    }
+    return Array.from(groups.entries()).map(([groupName, groupItems]) => ({
+      groupName,
+      items: groupItems,
+    }));
+  }, [filteredItems, showElectives]);
+
+  const hasVisibleListContent =
+    visibleSemesterCount > 0 || visibleElectiveGroups.length > 0;
+
   const getMissingPrereqShortNames = useCallback(
     (item: EvaluatedCurriculumCourse) =>
       item.missingPrereqIds.map(
+        (id) => byId[id]?.course.shortName ?? id.toUpperCase()
+      ),
+    [byId]
+  );
+
+  const getMissingSoftPrereqShortNames = useCallback(
+    (item: EvaluatedCurriculumCourse) =>
+      item.missingSoftPrereqIds.map(
         (id) => byId[id]?.course.shortName ?? id.toUpperCase()
       ),
     [byId]
@@ -917,6 +989,23 @@ function CurriculumPage() {
             </div>
           ) : null}
 
+          {electiveCount > 0 ? (
+            <button
+              type="button"
+              data-testid="toggle-electives"
+              aria-pressed={showElectives}
+              onClick={() => setShowElectives((prev) => !prev)}
+              className={cn(
+                "inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border px-3 text-[13px] font-semibold transition-[background-color,border-color,color] duration-150 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]",
+                showElectives
+                  ? "border-[var(--brand-primary)]/50 bg-[var(--brand-aura)]/60 text-[var(--brand-primary)]"
+                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)]/50 hover:text-[var(--text)]"
+              )}
+            >
+              <span>Matkul Pilihan ({electiveCount})</span>
+            </button>
+          ) : null}
+
           {viewMode === "list" ? (
             <button
               type="button"
@@ -987,6 +1076,20 @@ function CurriculumPage() {
             />
             Buka sem depan
           </span>
+          <span className="inline-flex items-center gap-1.5">
+            <svg aria-hidden="true" viewBox="0 0 18 6" className="h-1.5 w-4">
+              <line
+                x1="0"
+                y1="3"
+                x2="18"
+                y2="3"
+                stroke="var(--text-muted)"
+                strokeWidth="1.75"
+                strokeDasharray="4 3"
+              />
+            </svg>
+            Prasyarat lunak
+          </span>
         </div>
       </div>
     </div>
@@ -1014,9 +1117,9 @@ function CurriculumPage() {
           <div
             role="group"
             aria-label="Pilih program studi Fasilkom"
-            className="inline-flex h-10 items-center rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/75 p-1"
+            className="inline-flex min-h-10 max-w-full flex-wrap items-center gap-0.5 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/75 p-1"
           >
-            {(["ilkom", "si"] as const).map((key) => {
+            {(["ilkom", "si", "ai"] as const).map((key) => {
               const active = programKey === key;
               return (
                 <button
@@ -1025,7 +1128,7 @@ function CurriculumPage() {
                   aria-pressed={active}
                   onClick={() => setProgramOverride(key)}
                   className={cn(
-                    "h-8 cursor-pointer rounded-lg px-3.5 text-[13px] font-semibold transition-[background-color,color,box-shadow] duration-150 motion-reduce:transition-none",
+                    "min-h-8 cursor-pointer rounded-lg px-3 py-1 text-[13px] font-semibold transition-[background-color,color,box-shadow] duration-150 motion-reduce:transition-none",
                     active
                       ? "bg-[var(--surface)] text-[var(--text)] shadow-[0_1px_2px_rgba(15,23,42,0.08)]"
                       : "text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -1411,6 +1514,7 @@ function CurriculumPage() {
                     <path
                       key={edge.id}
                       data-edge-kind={edge.kind}
+                      data-edge-soft={edge.isSoft ? "true" : "false"}
                       d={edge.d}
                       fill="none"
                       stroke={
@@ -1419,7 +1523,8 @@ function CurriculumPage() {
                           : "var(--success)"
                       }
                       strokeWidth={hoveredCourseId ? 2 : 1.5}
-                      strokeLinecap="round"
+                      strokeDasharray={edge.isSoft ? "6 4" : undefined}
+                      strokeLinecap={edge.isSoft ? "butt" : "round"}
                       strokeOpacity={hoveredCourseId ? 0.85 : 0.38}
                       markerEnd={
                         edge.kind === "prereq"
@@ -1431,7 +1536,7 @@ function CurriculumPage() {
                 </svg>
               ) : null}
 
-              {visibleSemesterCount === 0 ? (
+              {!hasVisibleListContent ? (
                 <div className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
                   <p className="text-[14px] font-medium text-[var(--text)]">
                     Tidak ada mata kuliah yang cocok dengan filter atau
@@ -1451,7 +1556,9 @@ function CurriculumPage() {
               ) : (
                 <div className="divide-y divide-[var(--border)]/65">
                   {SEMESTER_NUMBERS.map((sem) => {
-                    const allSemCourses = bySemester[sem] ?? [];
+                    const allSemCourses = (bySemester[sem] ?? []).filter(
+                      (item) => item.course.category !== "pilihan"
+                    );
                     const visibleSemCourses = allSemCourses.filter((item) =>
                       filteredCourseIds.has(item.course.id)
                     );
@@ -1522,6 +1629,9 @@ function CurriculumPage() {
                                 missingPrereqShortNames={getMissingPrereqShortNames(
                                   item
                                 )}
+                                missingSoftPrereqShortNames={getMissingSoftPrereqShortNames(
+                                  item
+                                )}
                                 onSelect={(courseId) =>
                                   handleSelectCourse(courseId, true)
                                 }
@@ -1534,6 +1644,87 @@ function CurriculumPage() {
                       </div>
                     );
                   })}
+
+                  {showElectives && visibleElectiveGroups.length > 0 ? (
+                    <div
+                      data-section="pilihan"
+                      className="space-y-5 px-4 py-5 sm:px-5"
+                    >
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <h2 className="text-[16px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+                          Mata Kuliah Pilihan
+                        </h2>
+                        <span className="tabular-nums text-[13px] text-[var(--text-muted)]">
+                          {visibleElectiveGroups.reduce(
+                            (sum, group) => sum + group.items.length,
+                            0
+                          )}{" "}
+                          matkul
+                        </span>
+                      </div>
+
+                      <div className="space-y-5">
+                        {visibleElectiveGroups.map((group) => (
+                          <div
+                            key={group.groupName}
+                            className="flex flex-col gap-3 md:flex-row md:gap-5"
+                          >
+                            <div className="flex shrink-0 items-baseline justify-between md:w-36 md:flex-col md:justify-start md:gap-0.5 md:pt-1">
+                              <span className="text-[13px] font-semibold leading-snug text-[var(--text)]">
+                                {group.groupName}
+                              </span>
+                              <span className="tabular-nums text-[13px] text-[var(--text-muted)]">
+                                {group.items.length} matkul
+                              </span>
+                            </div>
+
+                            <div className="relative z-20 grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+                              {group.items.map((item) => {
+                                const id = item.course.id;
+                                const highlightedRelation:
+                                  | "self"
+                                  | "prereq"
+                                  | "unlock"
+                                  | null = !hoveredCourseId
+                                  ? null
+                                  : hoveredCourseId === id
+                                    ? "self"
+                                    : directPrereqSet.has(id)
+                                      ? "prereq"
+                                      : directUnlockSet.has(id)
+                                        ? "unlock"
+                                        : null;
+                                const dimmed =
+                                  allRelatedSet !== null &&
+                                  !allRelatedSet.has(id);
+
+                                return (
+                                  <CurriculumCard
+                                    key={id}
+                                    item={item}
+                                    selected={resolvedSelectedId === id}
+                                    highlightedRelation={highlightedRelation}
+                                    dimmed={dimmed}
+                                    missingPrereqShortNames={getMissingPrereqShortNames(
+                                      item
+                                    )}
+                                    missingSoftPrereqShortNames={getMissingSoftPrereqShortNames(
+                                      item
+                                    )}
+                                    onSelect={(courseId) =>
+                                      handleSelectCourse(courseId, true)
+                                    }
+                                    onHoverChange={setHoveredCourseId}
+                                    cardRef={registerCardRef(id)}
+                                  />
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               )}
             </div>
