@@ -1153,3 +1153,68 @@ def test_auth_and_lms_routes(
     assert out.status_code == 200
     assert out.json()["ok"] is True
     assert client.get("/api/auth/me").json()["authenticated"] is False
+
+
+def test_demo_account_login_isolation_and_gpa(client: TestClient) -> None:
+    # Seed a real unauthenticated course (`owner_id IS NULL`) first
+    real_res = client.post(
+        "/api/courses",
+        json={
+            "code": "CSGE999999",
+            "name": "Matkul Akun Asli",
+            "semester": 1,
+            "isCurrentSemester": True,
+            "credits": 2,
+        },
+    )
+    assert real_res.status_code == 201
+    real_course_id = real_res.json()["course"]["id"]
+
+    # 1. One-click demo login (`/api/auth/demo`)
+    demo_res = client.post("/api/auth/demo")
+    assert demo_res.status_code == 200
+    demo_payload = demo_res.json()
+    assert demo_payload["authenticated"] is True
+    assert demo_payload["isDemo"] is True
+    assert demo_payload["user"]["username"] == "demo.ilkom"
+    assert demo_payload["user"]["studyProgram"] == "S1 Ilmu Komputer"
+
+    # Demo session sees 6 completed Sem 1 Ilkom courses (18 SKS, IP 3.73) and NOT real_course_id
+    cur_res = client.get("/api/courses?scope=current")
+    assert cur_res.status_code == 200
+    cur_data = cur_res.json()
+    assert len(cur_data["courses"]) == 6
+    assert all(not c["isCurrentSemester"] for c in cur_data["courses"])
+    assert all(c["id"] != real_course_id for c in cur_data["courses"])
+    assert cur_data["summary"]["totalCredits"] == 18
+    assert 3.6 <= cur_data["summary"]["gpa"] <= 3.8
+    assert cur_data["summary"]["gpa"] == 3.73
+
+    # Demo assignments: 18 tasks, all 100% done
+    asgn_res = client.get("/api/assignments")
+    assert asgn_res.status_code == 200
+    asgn_list = asgn_res.json()["assignments"]
+    assert len(asgn_list) == 18
+    assert all(a["status"] == "done" for a in asgn_list)
+
+    # Demo LMS status connected without mutating lms_connections table
+    lms_res = client.get("/api/lms/status")
+    assert lms_res.status_code == 200
+    assert lms_res.json()["connected"] is True
+    with db_session() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM lms_connections").fetchone()[0] == 0
+
+    # Logout restores non-demo view cleanly (real course visible, demo courses hidden)
+    out = client.post("/api/auth/logout")
+    assert out.status_code == 200
+    non_demo_courses = client.get("/api/courses?scope=all").json()["courses"]
+    assert [c["id"] for c in non_demo_courses] == [real_course_id]
+
+    # 2. Credential login (`demo.ilkom` / `demo123`) via `/api/auth/login`
+    cred_res = client.post(
+        "/api/auth/login",
+        json={"username": "demo.ilkom", "password": "demo123"},
+    )
+    assert cred_res.status_code == 200
+    assert cred_res.json()["user"]["username"] == "demo.ilkom"
+    assert len(client.get("/api/courses?scope=all").json()["courses"]) == 6

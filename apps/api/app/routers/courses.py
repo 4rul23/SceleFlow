@@ -8,12 +8,16 @@ import time
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from app.db import db_session, ensure_db_schema_ready
 from app.schemas import CamelModel, CreateCourseInput, UpdateCourseInput
+from app.services.demo_account import (
+    DEMO_SEMESTER_LABEL,
+    resolve_active_demo_owner,
+)
 from app.services.gpa import (
     calculate_gpa,
     predict_required_gpa,
@@ -79,11 +83,14 @@ def _to_course_dto(row: sqlite3.Row) -> dict[str, Any]:
 @router.get("")
 @router.get("/", include_in_schema=False)
 async def list_courses(
+    request: Request,
     scope: str | None = Query(default=None),
     include_excluded: str | None = Query(default=None, alias="includeExcluded"),
 ) -> Any:
     ensure_db_schema_ready()
-    trigger_auto_sync_if_stale()
+    owner_id = resolve_active_demo_owner(request)
+    if owner_id is None:
+        trigger_auto_sync_if_stale()
 
     if scope is not None and scope != "" and scope not in ("current", "all"):
         return JSONResponse(
@@ -95,36 +102,62 @@ async def list_courses(
     show_excluded = str(include_excluded or "").lower() == "true"
 
     with db_session() as conn:
-        all_rows = conn.execute(
-            "SELECT * FROM courses ORDER BY semester ASC, updated_at DESC"
-        ).fetchall()
-        connection_row = conn.execute(
-            "SELECT active_semester_label FROM lms_connections LIMIT 1"
-        ).fetchone()
+        if owner_id is not None:
+            all_rows = conn.execute(
+                "SELECT * FROM courses WHERE owner_id = ? ORDER BY semester ASC, updated_at DESC",
+                (owner_id,),
+            ).fetchall()
+            connection_row = None
+        else:
+            all_rows = conn.execute(
+                "SELECT * FROM courses WHERE owner_id IS NULL ORDER BY semester ASC, updated_at DESC"
+            ).fetchall()
+            connection_row = conn.execute(
+                "SELECT active_semester_label FROM lms_connections LIMIT 1"
+            ).fetchone()
 
     included_rows = [r for r in all_rows if not bool(r["is_excluded"])]
     excluded_count = len(all_rows) - len(included_rows)
     current_included_rows = [
         r for r in included_rows if bool(r["is_current_semester"])
     ]
+    current_scope_semester: int | None = None
+    if not current_included_rows and included_rows:
+        current_scope_semester = max(int(r["semester"]) for r in included_rows)
+        current_included_rows = [
+            r
+            for r in included_rows
+            if int(r["semester"]) == current_scope_semester
+        ]
+
     current_semester_summary = calculate_gpa(current_included_rows)
     all_time_summary = calculate_gpa(included_rows)
 
     active_semester_label: str | None = (
-        connection_row["active_semester_label"]
-        if connection_row is not None and connection_row["active_semester_label"]
-        else next(
-            (r["semester_label"] for r in current_included_rows if r["semester_label"]),
-            None,
+        DEMO_SEMESTER_LABEL
+        if owner_id is not None
+        else (
+            connection_row["active_semester_label"]
+            if connection_row is not None and connection_row["active_semester_label"]
+            else next(
+                (r["semester_label"] for r in current_included_rows if r["semester_label"]),
+                None,
+            )
         )
     )
 
     pool = all_rows if show_excluded else included_rows
-    visible_rows = (
-        [r for r in pool if bool(r["is_current_semester"])]
-        if effective_scope == "current"
-        else pool
-    )
+    if effective_scope == "current":
+        if current_scope_semester is not None:
+            visible_rows = [
+                r
+                for r in pool
+                if int(r["semester"]) == current_scope_semester
+            ]
+        else:
+            visible_rows = [r for r in pool if bool(r["is_current_semester"])]
+    else:
+        visible_rows = pool
 
     return {
         "courses": [_to_course_dto(r) for r in visible_rows],
@@ -142,8 +175,9 @@ async def list_courses(
 
 @router.post("")
 @router.post("/", include_in_schema=False)
-async def create_course(body: CreateCourseInput) -> JSONResponse:
+async def create_course(body: CreateCourseInput, request: Request) -> JSONResponse:
     ensure_db_schema_ready()
+    owner_id = resolve_active_demo_owner(request)
 
     has_explicit_grade = (
         body.numeric_score is not None or body.letter_grade is not None
@@ -177,15 +211,16 @@ async def create_course(body: CreateCourseInput) -> JSONResponse:
         conn.execute(
             """
             INSERT INTO courses (
-                id, code, name, semester, semester_label,
+                id, owner_id, code, name, semester, semester_label,
                 is_current_semester, is_excluded, credits,
                 numeric_score, letter_grade, grade_point,
                 source, lms_course_id, rubric_json,
                 lms_grade_items_json, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', NULL, ?, '[]', ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', NULL, ?, '[]', ?)
             """,
             (
                 course_id,
+                owner_id,
                 body.code,
                 body.name,
                 body.semester,
@@ -213,13 +248,24 @@ async def create_course(body: CreateCourseInput) -> JSONResponse:
 
 @router.patch("/{course_id}")
 @router.put("/{course_id}")
-async def update_course(course_id: str, body: UpdateCourseInput) -> Any:
+async def update_course(
+    course_id: str, body: UpdateCourseInput, request: Request
+) -> Any:
     ensure_db_schema_ready()
+    owner_id = resolve_active_demo_owner(request)
 
     with db_session() as conn:
-        existing = conn.execute(
-            "SELECT * FROM courses WHERE id = ? LIMIT 1", (course_id,)
-        ).fetchone()
+        existing = (
+            conn.execute(
+                "SELECT * FROM courses WHERE id = ? AND owner_id = ? LIMIT 1",
+                (course_id, owner_id),
+            ).fetchone()
+            if owner_id is not None
+            else conn.execute(
+                "SELECT * FROM courses WHERE id = ? AND owner_id IS NULL LIMIT 1",
+                (course_id,),
+            ).fetchone()
+        )
         if existing is None:
             return JSONResponse(
                 status_code=404,
@@ -331,13 +377,22 @@ async def update_course(course_id: str, body: UpdateCourseInput) -> Any:
 
 
 @router.delete("/{course_id}")
-async def delete_course(course_id: str) -> Any:
+async def delete_course(course_id: str, request: Request) -> Any:
     ensure_db_schema_ready()
+    owner_id = resolve_active_demo_owner(request)
 
     with db_session() as conn:
-        existing = conn.execute(
-            "SELECT id FROM courses WHERE id = ? LIMIT 1", (course_id,)
-        ).fetchone()
+        existing = (
+            conn.execute(
+                "SELECT id FROM courses WHERE id = ? AND owner_id = ? LIMIT 1",
+                (course_id, owner_id),
+            ).fetchone()
+            if owner_id is not None
+            else conn.execute(
+                "SELECT id FROM courses WHERE id = ? AND owner_id IS NULL LIMIT 1",
+                (course_id,),
+            ).fetchone()
+        )
         if existing is None:
             return JSONResponse(
                 status_code=404,

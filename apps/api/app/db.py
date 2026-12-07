@@ -16,6 +16,7 @@ DEFAULT_DB_PATH = API_DIR / "local.db"
 _CREATE_TABLE_STATEMENTS: tuple[str, ...] = (
     """CREATE TABLE IF NOT EXISTS courses (
         id TEXT PRIMARY KEY NOT NULL,
+        owner_id TEXT,
         code TEXT NOT NULL DEFAULT '',
         name TEXT NOT NULL,
         semester INTEGER NOT NULL DEFAULT 1,
@@ -34,6 +35,7 @@ _CREATE_TABLE_STATEMENTS: tuple[str, ...] = (
     )""",
     """CREATE TABLE IF NOT EXISTS assignments (
         id TEXT PRIMARY KEY NOT NULL,
+        owner_id TEXT,
         course_id TEXT REFERENCES courses(id) ON DELETE SET NULL,
         course_name TEXT NOT NULL,
         title TEXT NOT NULL,
@@ -86,6 +88,7 @@ _TABLE_COLUMN_MIGRATIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = 
     (
         "courses",
         (
+            ("owner_id", "TEXT"),
             ("code", "TEXT NOT NULL DEFAULT ''"),
             ("semester", "INTEGER NOT NULL DEFAULT 1"),
             ("semester_label", "TEXT"),
@@ -105,6 +108,7 @@ _TABLE_COLUMN_MIGRATIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = 
     (
         "assignments",
         (
+            ("owner_id", "TEXT"),
             ("course_id", "TEXT"),
             ("course_name", "TEXT NOT NULL DEFAULT ''"),
             ("title", "TEXT NOT NULL DEFAULT ''"),

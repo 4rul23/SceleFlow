@@ -11,6 +11,12 @@ from fastapi.responses import JSONResponse
 
 from app.db import db_session, ensure_auth_schema_ready
 from app.schemas import LmsSettingsInput, SceleLoginInput, SceleTokenInput
+from app.services.demo_account import (
+    DEMO_FULL_NAME,
+    DEMO_SEMESTER_LABEL,
+    DEMO_USERNAME,
+    resolve_active_demo_owner,
+)
 from app.services.scele_adapter import SceleAuthError, scele_adapter
 from app.services.sso_ui import SSO_SESSION_COOKIE_NAME
 from app.services.sync_service import (
@@ -334,6 +340,26 @@ async def disconnect_lms_connection(session_token: str | None) -> dict[str, Any]
 @router.get("/status")
 async def get_lms_status(request: Request) -> dict[str, Any]:
     ensure_auth_schema_ready()
+    if resolve_active_demo_owner(request) is not None:
+        now = int(time.time() * 1000)
+        return {
+            "connected": True,
+            "provider": "custom",
+            "baseUrl": DEFAULT_SCELE_URL,
+            "username": DEMO_USERNAME,
+            "fullName": DEMO_FULL_NAME,
+            "activeSemesterLabel": DEMO_SEMESTER_LABEL,
+            "autoSyncIntervalMinutes": 30,
+            "status": "connected",
+            "lastSyncedAt": now,
+            "lastError": None,
+            "supportedProviders": SUPPORTED_PROVIDERS,
+            "note": (
+                f"Mode demo aktif sebagai {DEMO_FULL_NAME} "
+                "(S1 Ilmu Komputer · Sem 1 selesai · IP 3.73)."
+            ),
+        }
+
     session_token = request.cookies.get(SSO_SESSION_COOKIE_NAME)
     with db_session() as conn:
         connection = maybe_hydrate_connection_from_user(conn, session_token)
@@ -393,6 +419,16 @@ async def login_scele_with_token(
 @router.post("/sync")
 async def sync_lms(request: Request) -> Any:
     ensure_auth_schema_ready()
+    if resolve_active_demo_owner(request) is not None:
+        now = int(time.time() * 1000)
+        return {
+            "ok": True,
+            "syncedCourses": 6,
+            "syncedAssignments": 18,
+            "lastSyncedAt": now,
+            "isDemo": True,
+        }
+
     session_token = request.cookies.get(SSO_SESSION_COOKIE_NAME)
 
     with db_session() as conn:

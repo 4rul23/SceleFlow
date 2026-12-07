@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="108" viewBox="0 0 160 36" fill="none">
+  <defs>
+    <linearGradient id="sceleflow-lockup-dark-grad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6" />
+      <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+  </defs>
+  <rect width="36" height="36" rx="10" fill="url(#sceleflow-lockup-dark-grad)" />
+  <rect x="0.5" y="0.5" width="35" height="35" rx="9.5" stroke="rgba(255,255,255,0.18)" />
+  <path
+    d="M20.8 10.35H13.85A3.5 3.5 0 0 0 13.85 17.35H15.2"
+    stroke="#FFFFFF"
+    stroke-width="3.7"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M20.8 18.65H22.15A3.5 3.5 0 0 1 22.15 25.65H10.6"
+    stroke="#FFFFFF"
+    stroke-width="3.7"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <rect x="24.5" y="8.5" width="3" height="3" fill="#FFFFFF" />
+  <text
+    x="46"
+    y="25"
+    fill="#FFFFFF"
+    font-family="Inter, system-ui, -apple-system, Segoe UI, sans-serif"
+    font-size="21"
+    font-weight="700"
+    letter-spacing="-0.63"
+  >SceleFlow</text>
+</svg>

@@ -77,6 +77,15 @@ export const api = {
           body: JSON.stringify(input),
         }
       ),
+    loginDemo: () =>
+      request<{
+        ok: boolean;
+        authenticated: boolean;
+        user: SsoUser;
+        isDemo?: boolean;
+      }>("/api/auth/demo", {
+        method: "POST",
+      }),
     logout: () =>
       request<AuthLogoutResponse>("/api/auth/logout", {
         method: "POST",

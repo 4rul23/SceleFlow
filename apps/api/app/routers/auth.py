@@ -21,6 +21,11 @@ from app.routers.lms import (
     upsert_scele_connection,
 )
 from app.schemas import SceleLoginInput, SceleTokenInput
+from app.services.demo_account import (
+    DEMO_USER_ID,
+    ensure_demo_account_seeded,
+    is_demo_credentials,
+)
 from app.services.scele_adapter import SceleAuthError, scele_adapter
 from app.services.sso_ui import (
     SSO_SESSION_COOKIE_NAME,
@@ -105,6 +110,43 @@ def _find_user_by_username_insensitive(
     ).fetchone()
 
 
+def _create_demo_login_response(app_origin: str) -> JSONResponse:
+    now = int(time.time() * 1000)
+    with db_session() as conn:
+        demo_user = ensure_demo_account_seeded(conn, now)
+        session_token = secrets.token_hex(32)
+        conn.execute(
+            """
+            INSERT INTO sessions (id, user_id, expires_at, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                session_token,
+                DEMO_USER_ID,
+                now + SSO_SESSION_TTL_MS,
+                now,
+            ),
+        )
+
+    response = JSONResponse(
+        content={
+            "ok": True,
+            "authenticated": True,
+            "user": _to_sso_user_dto(demo_user),
+            "isDemo": True,
+        }
+    )
+    _set_session_cookie(response, session_token, app_origin)
+    return response
+
+
+@router.post("/demo")
+async def login_demo() -> JSONResponse:
+    ensure_auth_schema_ready()
+    app_origin = get_sso_config()["appOrigin"]
+    return _create_demo_login_response(app_origin)
+
+
 @router.post("/login")
 @router.post("/sso/credentials")
 async def login_with_credentials(body: SceleLoginInput) -> Any:
@@ -112,6 +154,9 @@ async def login_with_credentials(body: SceleLoginInput) -> Any:
     config = get_sso_config()
     app_origin = config["appOrigin"]
     callback_url = config["callbackUrl"]
+
+    if is_demo_credentials(body.username, body.password):
+        return _create_demo_login_response(app_origin)
 
     cas_settled, scele_settled = await asyncio.gather(
         authenticate_sso_ui_credentials(
@@ -657,10 +702,17 @@ async def logout(request: Request) -> JSONResponse:
     session_token = request.cookies.get(SSO_SESSION_COOKIE_NAME)
 
     with db_session() as conn:
+        deleted_owner_id: str | None = None
         if session_token:
+            sess_row = conn.execute(
+                "SELECT user_id FROM sessions WHERE id = ? LIMIT 1",
+                (session_token,),
+            ).fetchone()
+            deleted_owner_id = str(sess_row["user_id"]) if sess_row else None
             conn.execute("DELETE FROM sessions WHERE id = ?", (session_token,))
-        stop_auto_sync_scheduler()
-        conn.execute("DELETE FROM lms_connections")
+        if deleted_owner_id != DEMO_USER_ID:
+            stop_auto_sync_scheduler()
+            conn.execute("DELETE FROM lms_connections")
 
     response = JSONResponse(
         content={

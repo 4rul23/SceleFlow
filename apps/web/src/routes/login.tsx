@@ -119,6 +119,24 @@ function LoginPage() {
     },
   });
 
+  const demoLoginMutation = useMutation({
+    mutationFn: api.auth.loginDemo,
+    onSuccess: async () => {
+      setPassword("");
+      setErrorMessage(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["auth-me"] }),
+        queryClient.invalidateQueries({ queryKey: ["courses"] }),
+        queryClient.invalidateQueries({ queryKey: ["assignments"] }),
+        queryClient.invalidateQueries({ queryKey: ["lms-status"] }),
+      ]);
+      await navigate({ to: "/" });
+    },
+    onError: (err) => {
+      setErrorMessage(err.message || "Gagal masuk ke akun demo.");
+    },
+  });
+
   const logoutMutation = useMutation({
     mutationFn: api.auth.logout,
     onSuccess: async () => {
@@ -377,6 +395,27 @@ function LoginPage() {
           <p className="mt-2.5 text-[13px] text-[var(--text-muted)]">
             Otomatis menyambung ke SCELE jika akun kamu sudah pernah terhubung.
           </p>
+
+          <div className="mt-5 border-t border-[var(--border)] pt-4">
+            <button
+              type="button"
+              disabled={loginMutation.isPending || demoLoginMutation.isPending}
+              onClick={() => {
+                setErrorMessage(null);
+                demoLoginMutation.mutate();
+              }}
+              className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-full border border-[var(--brand-primary)]/35 bg-[var(--brand-aura)]/45 px-5 text-[13.5px] font-semibold text-[var(--brand-primary)] transition-[background-color,border-color,opacity] duration-150 hover:bg-[var(--brand-aura)]/70 disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none dark:text-[var(--brand-tertiary)]"
+            >
+              {demoLoginMutation.isPending
+                ? "Menyiapkan akun demo..."
+                : "Masuk Akun Demo (Ilkom Sem 1 · IP 3.73)"}
+            </button>
+            <p className="mt-2 text-center tabular-nums text-[13px] text-[var(--text-muted)]">
+              <code className="font-semibold text-[var(--text)]">demo.ilkom</code>{" "}
+              / <code className="font-semibold text-[var(--text)]">demo123</code>{" "}
+              · 6 matkul selesai · 18 SKS · IP 3.73
+            </p>
+          </div>
         </section>
       )}
     </motion.div>

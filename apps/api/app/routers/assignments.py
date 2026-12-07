@@ -7,11 +7,12 @@ import time
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
 from app.db import db_session, ensure_db_schema_ready
 from app.schemas import CreateAssignmentInput, UpdateAssignmentInput
+from app.services.demo_account import resolve_active_demo_owner
 from app.services.sync_service import trigger_auto_sync_if_stale
 
 router = APIRouter(prefix="/api/assignments", tags=["assignments"])
@@ -37,12 +38,15 @@ def _to_assignment_dto(row: sqlite3.Row) -> dict[str, Any]:
 @router.get("")
 @router.get("/", include_in_schema=False)
 async def list_assignments(
+    request: Request,
     status: str | None = Query(default=None),
     course_id: str | None = Query(default=None, alias="courseId"),
     assignment_type: str | None = Query(default=None, alias="type"),
 ) -> Any:
     ensure_db_schema_ready()
-    trigger_auto_sync_if_stale()
+    owner_id = resolve_active_demo_owner(request)
+    if owner_id is None:
+        trigger_auto_sync_if_stale()
 
     if status is not None and status != "" and status not in _VALID_STATUSES:
         return JSONResponse(
@@ -54,6 +58,11 @@ async def list_assignments(
         "(a.course_id IS NULL OR c.id IS NULL OR c.is_excluded = 0 OR c.is_excluded IS NULL)"
     ]
     params: list[Any] = []
+    if owner_id is not None:
+        clauses.append("a.owner_id = ?")
+        params.append(owner_id)
+    else:
+        clauses.append("a.owner_id IS NULL")
 
     if status:
         clauses.append("a.status = ?")
@@ -94,15 +103,25 @@ async def list_assignments(
 
 @router.post("")
 @router.post("/", include_in_schema=False)
-async def create_assignment(body: CreateAssignmentInput) -> Any:
+async def create_assignment(
+    body: CreateAssignmentInput, request: Request
+) -> Any:
     ensure_db_schema_ready()
+    owner_id = resolve_active_demo_owner(request)
 
     with db_session() as conn:
         if body.course_id:
-            course = conn.execute(
-                "SELECT id FROM courses WHERE id = ? LIMIT 1",
-                (body.course_id,),
-            ).fetchone()
+            course = (
+                conn.execute(
+                    "SELECT id FROM courses WHERE id = ? AND owner_id = ? LIMIT 1",
+                    (body.course_id, owner_id),
+                ).fetchone()
+                if owner_id is not None
+                else conn.execute(
+                    "SELECT id FROM courses WHERE id = ? AND owner_id IS NULL LIMIT 1",
+                    (body.course_id,),
+                ).fetchone()
+            )
             if course is None:
                 return JSONResponse(
                     status_code=400,
@@ -114,12 +133,13 @@ async def create_assignment(body: CreateAssignmentInput) -> Any:
         conn.execute(
             """
             INSERT INTO assignments (
-                id, course_id, course_name, title, due_at, status,
+                id, owner_id, course_id, course_name, title, due_at, status,
                 source, lms_assignment_id, lms_url, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'manual', NULL, NULL, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'manual', NULL, NULL, ?)
             """,
             (
                 assignment_id,
+                owner_id,
                 body.course_id or None,
                 body.course_name,
                 body.title,
@@ -142,14 +162,23 @@ async def create_assignment(body: CreateAssignmentInput) -> Any:
 @router.patch("/{assignment_id}")
 @router.put("/{assignment_id}")
 async def update_assignment(
-    assignment_id: str, body: UpdateAssignmentInput
+    assignment_id: str, body: UpdateAssignmentInput, request: Request
 ) -> Any:
     ensure_db_schema_ready()
+    owner_id = resolve_active_demo_owner(request)
 
     with db_session() as conn:
-        existing = conn.execute(
-            "SELECT * FROM assignments WHERE id = ? LIMIT 1", (assignment_id,)
-        ).fetchone()
+        existing = (
+            conn.execute(
+                "SELECT * FROM assignments WHERE id = ? AND owner_id = ? LIMIT 1",
+                (assignment_id, owner_id),
+            ).fetchone()
+            if owner_id is not None
+            else conn.execute(
+                "SELECT * FROM assignments WHERE id = ? AND owner_id IS NULL LIMIT 1",
+                (assignment_id,),
+            ).fetchone()
+        )
         if existing is None:
             return JSONResponse(
                 status_code=404,
@@ -157,10 +186,17 @@ async def update_assignment(
             )
 
         if body.course_id:
-            course = conn.execute(
-                "SELECT id FROM courses WHERE id = ? LIMIT 1",
-                (body.course_id,),
-            ).fetchone()
+            course = (
+                conn.execute(
+                    "SELECT id FROM courses WHERE id = ? AND owner_id = ? LIMIT 1",
+                    (body.course_id, owner_id),
+                ).fetchone()
+                if owner_id is not None
+                else conn.execute(
+                    "SELECT id FROM courses WHERE id = ? AND owner_id IS NULL LIMIT 1",
+                    (body.course_id,),
+                ).fetchone()
+            )
             if course is None:
                 return JSONResponse(
                     status_code=400,
@@ -219,13 +255,22 @@ async def update_assignment(
 
 
 @router.delete("/{assignment_id}")
-async def delete_assignment(assignment_id: str) -> Any:
+async def delete_assignment(assignment_id: str, request: Request) -> Any:
     ensure_db_schema_ready()
+    owner_id = resolve_active_demo_owner(request)
 
     with db_session() as conn:
-        existing = conn.execute(
-            "SELECT id FROM assignments WHERE id = ? LIMIT 1", (assignment_id,)
-        ).fetchone()
+        existing = (
+            conn.execute(
+                "SELECT id FROM assignments WHERE id = ? AND owner_id = ? LIMIT 1",
+                (assignment_id, owner_id),
+            ).fetchone()
+            if owner_id is not None
+            else conn.execute(
+                "SELECT id FROM assignments WHERE id = ? AND owner_id IS NULL LIMIT 1",
+                (assignment_id,),
+            ).fetchone()
+        )
         if existing is None:
             return JSONResponse(
                 status_code=404,
