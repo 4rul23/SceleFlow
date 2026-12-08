@@ -208,7 +208,7 @@ def test_db_schema_auto_migration_and_scele_token_backfill(
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
             ).fetchall()
         }
-        assert {"courses", "assignments", "lms_connections", "users", "sessions"} <= tables
+        assert {"courses", "assignments", "lms_connections", "users", "sessions", "curriculum_plans"} <= tables
 
         course_cols = {
             row["name"]
@@ -1190,12 +1190,43 @@ def test_demo_account_login_isolation_and_gpa(client: TestClient) -> None:
     assert 3.6 <= cur_data["summary"]["gpa"] <= 3.8
     assert cur_data["summary"]["gpa"] == 3.73
 
-    # Demo assignments: 18 tasks, all 100% done
+    # Demo assignments: 24 tasks (4 per course), all 100% done
     asgn_res = client.get("/api/assignments")
     assert asgn_res.status_code == 200
     asgn_list = asgn_res.json()["assignments"]
-    assert len(asgn_list) == 18
+    assert len(asgn_list) == 24
     assert all(a["status"] == "done" for a in asgn_list)
+
+    # Verify demo-v2 rubric enrichment: 100% weight, 5% Keaktifan, explicit sub-items & lmsGradeItems
+    for course in cur_data["courses"]:
+        assert str(course["lmsCourseId"]).startswith("demo-v2:")
+        rubric = course["rubric"]
+        assert rubric is not None
+        components = rubric["components"]
+        assert sum(comp["weight"] for comp in components) == 100.0
+        keaktifan = [
+            comp for comp in components if comp["category"] == "partisipasi"
+        ]
+        assert len(keaktifan) == 1
+        assert keaktifan[0]["name"] == "Keaktifan"
+        assert keaktifan[0]["weight"] == 5.0
+        assert len(course["lmsGradeItems"]) > 0
+        grade_item_ids = {item["id"] for item in course["lmsGradeItems"]}
+        for comp in components:
+            assert len(comp["items"]) >= 1
+            scores = [item["score"] for item in comp["items"] if item["score"] is not None]
+            assert len(scores) == len(comp["items"])
+            assert comp["score"] == round(sum(scores) / len(scores), 2)
+            for sub in comp["items"]:
+                assert sub["lmsGradeItemId"] in grade_item_ids
+
+    ddp1 = next(c for c in cur_data["courses"] if c["code"] == "CSGE601020")
+    ddp1_item_names = {
+        sub["name"]
+        for comp in ddp1["rubric"]["components"]
+        for sub in comp["items"]
+    }
+    assert {"Lab 00", "Lab 09", "Kuis 1", "Kuis 2", "Keaktifan Kelas & Diskusi"} <= ddp1_item_names
 
     # Demo LMS status connected without mutating lms_connections table
     lms_res = client.get("/api/lms/status")
@@ -1210,6 +1241,16 @@ def test_demo_account_login_isolation_and_gpa(client: TestClient) -> None:
     non_demo_courses = client.get("/api/courses?scope=all").json()["courses"]
     assert [c["id"] for c in non_demo_courses] == [real_course_id]
 
+    # Simulate legacy demo-v1 rows in SQLite and verify next demo login auto-upgrades to demo-v2
+    # without touching owner_id IS NULL rows
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE courses SET lms_course_id = NULL, rubric_json = NULL, lms_grade_items_json = '[]' WHERE owner_id = 'demo-ilkom-sem1'"
+        )
+        conn.execute(
+            "DELETE FROM assignments WHERE owner_id = 'demo-ilkom-sem1' AND id > 'demo-sem1-asgn-18'"
+        )
+
     # 2. Credential login (`demo.ilkom` / `demo123`) via `/api/auth/login`
     cred_res = client.post(
         "/api/auth/login",
@@ -1217,4 +1258,152 @@ def test_demo_account_login_isolation_and_gpa(client: TestClient) -> None:
     )
     assert cred_res.status_code == 200
     assert cred_res.json()["user"]["username"] == "demo.ilkom"
-    assert len(client.get("/api/courses?scope=all").json()["courses"]) == 6
+    upgraded_courses = client.get("/api/courses?scope=all").json()["courses"]
+    assert len(upgraded_courses) == 6
+    assert all(str(c["lmsCourseId"]).startswith("demo-v2:") for c in upgraded_courses)
+    assert all(len(c["lmsGradeItems"]) > 0 for c in upgraded_courses)
+    assert len(client.get("/api/assignments").json()["assignments"]) == 24
+
+    # Real user course (owner_id IS NULL) remains untouched after upgrade
+    client.post("/api/auth/logout")
+    after_real = client.get("/api/courses?scope=all").json()["courses"]
+    assert [c["id"] for c in after_real] == [real_course_id]
+
+
+def test_curriculum_plan_sqlite_persistence_and_isolation(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Unauthenticated requests -> 401
+    assert client.get("/api/curriculum/plan?program=ilkom").status_code == 401
+    assert (
+        client.put(
+            "/api/curriculum/plan",
+            json={
+                "programKey": "ilkom",
+                "currentSemester": 2,
+                "manualCompletedIds": ["ddp1"],
+                "plannedSodokIds": ["statprob"],
+                "deferredCompulsoryIds": [],
+            },
+        ).status_code
+        == 401
+    )
+
+    # Login as demo user
+    assert client.post("/api/auth/demo").status_code == 200
+
+    # Invalid program query -> 400
+    assert client.get("/api/curriculum/plan?program=unknown").status_code == 400
+
+    # Initial GET returns empty default plan
+    init_res = client.get("/api/curriculum/plan?program=ilkom")
+    assert init_res.status_code == 200
+    assert init_res.json() == {
+        "programKey": "ilkom",
+        "currentSemester": None,
+        "manualCompletedIds": [],
+        "plannedSodokIds": [],
+        "deferredCompulsoryIds": [],
+        "updatedAt": None,
+    }
+
+    # PUT upserts and deduplicates while preserving order
+    save_res = client.put(
+        "/api/curriculum/plan",
+        json={
+            "programKey": "ilkom",
+            "currentSemester": 2,
+            "manualCompletedIds": ["ddp1", "matdis1", "ddp1", " "],
+            "plannedSodokIds": ["statprob", "strukdat", "statprob"],
+            "deferredCompulsoryIds": ["mpkt"],
+        },
+    )
+    assert save_res.status_code == 200
+    saved = save_res.json()
+    assert saved["programKey"] == "ilkom"
+    assert saved["currentSemester"] == 2
+    assert saved["manualCompletedIds"] == ["ddp1", "matdis1"]
+    assert saved["plannedSodokIds"] == ["statprob", "strukdat"]
+    assert saved["deferredCompulsoryIds"] == ["mpkt"]
+    assert isinstance(saved["updatedAt"], int)
+
+    # Reload GET returns persisted SQLite row
+    reload_res = client.get("/api/curriculum/plan?program=ilkom")
+    assert reload_res.status_code == 200
+    assert reload_res.json() == saved
+
+    # Separate programKey (`si`) for same user is independent
+    si_init = client.get("/api/curriculum/plan?program=si")
+    assert si_init.status_code == 200
+    assert si_init.json()["plannedSodokIds"] == []
+
+    si_save = client.put(
+        "/api/curriculum/plan",
+        json={
+            "programKey": "si",
+            "currentSemester": 3,
+            "manualCompletedIds": [],
+            "plannedSodokIds": ["pbd"],
+            "deferredCompulsoryIds": [],
+        },
+    )
+    assert si_save.status_code == 200
+    assert client.get("/api/curriculum/plan?program=ilkom").json()["plannedSodokIds"] == [
+        "statprob",
+        "strukdat",
+    ]
+    assert client.get("/api/curriculum/plan?program=si").json()["plannedSodokIds"] == ["pbd"]
+
+    # Switch to a real authenticated user via CAS callback -> isolated from demo user
+    client.post("/api/auth/logout")
+
+    def cas_handler(request: httpx.Request) -> httpx.Response:
+        if "/serviceValidate" in request.url.path:
+            return httpx.Response(
+                200,
+                text="""
+                <cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas">
+                  <cas:authenticationSuccess>
+                    <cas:user>real.student</cas:user>
+                    <cas:attributes>
+                      <cas:nama>Real Student</cas:nama>
+                      <cas:npm>2506111222</cas:npm>
+                      <cas:kd_org>01.00.12.01</cas:kd_org>
+                    </cas:attributes>
+                  </cas:authenticationSuccess>
+                </cas:serviceResponse>
+                """,
+            )
+        return httpx.Response(404)
+
+    _patch_httpx_mock_transport(monkeypatch, sso_mod, cas_handler)
+    cb = client.get(
+        "/api/auth/sso/callback?ticket=ST-PLAN-1&next=/curriculum",
+        follow_redirects=False,
+    )
+    assert cb.status_code == 302
+
+    real_init = client.get("/api/curriculum/plan?program=ilkom")
+    assert real_init.status_code == 200
+    assert real_init.json()["plannedSodokIds"] == []
+
+    assert (
+        client.put(
+            "/api/curriculum/plan",
+            json={
+                "programKey": "ilkom",
+                "currentSemester": 4,
+                "manualCompletedIds": ["basdat"],
+                "plannedSodokIds": ["jarkom"],
+                "deferredCompulsoryIds": [],
+            },
+        ).status_code
+        == 200
+    )
+
+    # Demo user's saved plan remains unchanged
+    assert client.post("/api/auth/demo").status_code == 200
+    demo_after = client.get("/api/curriculum/plan?program=ilkom")
+    assert demo_after.status_code == 200
+    assert demo_after.json()["plannedSodokIds"] == ["statprob", "strukdat"]
+    assert demo_after.json()["currentSemester"] == 2

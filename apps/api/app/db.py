@@ -82,6 +82,16 @@ _CREATE_TABLE_STATEMENTS: tuple[str, ...] = (
         expires_at INTEGER NOT NULL,
         created_at INTEGER NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS curriculum_plans (
+        user_id TEXT NOT NULL,
+        program_key TEXT NOT NULL,
+        current_semester INTEGER,
+        manual_completed_json TEXT NOT NULL DEFAULT '[]',
+        planned_sodok_json TEXT NOT NULL DEFAULT '[]',
+        deferred_compulsory_json TEXT NOT NULL DEFAULT '[]',
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, program_key)
+    )""",
 )
 
 _TABLE_COLUMN_MIGRATIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
@@ -157,6 +167,16 @@ _TABLE_COLUMN_MIGRATIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = 
             ("user_id", "TEXT NOT NULL DEFAULT ''"),
             ("expires_at", "INTEGER NOT NULL DEFAULT 0"),
             ("created_at", "INTEGER NOT NULL DEFAULT 0"),
+        ),
+    ),
+    (
+        "curriculum_plans",
+        (
+            ("current_semester", "INTEGER"),
+            ("manual_completed_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("planned_sodok_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("deferred_compulsory_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("updated_at", "INTEGER NOT NULL DEFAULT 0"),
         ),
     ),
 )

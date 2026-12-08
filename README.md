@@ -2,7 +2,7 @@
 
 # SceleFlow
 
-**Workspace akademik mahasiswa Fasilkom UI: sinkronisasi SCELE, papan tugas terpadu, rubrik BRP & prediksi IPK, serta Peta Graf Kurikulum & perencana sodok IRS.**
+**Aplikasi bantu mahasiswa Fasilkom UI untuk menyinkronkan SCELE, memantau tugas, menghitung nilai BRP dan target IPK, serta merencanakan ambil atau sodok matkul lewat peta graf kurikulum.**
 
 <p>
   <img src="https://img.shields.io/badge/React-19-149eca?style=flat-square&logo=react&logoColor=white" alt="React 19" />
@@ -38,29 +38,31 @@
 
 ### Peta Graf Kurikulum & Perencana Sodok IRS (`/curriculum`)
 
-- **Kanvas DAG 8 Semester Interaktif**: Visualisasi graf kurikulum full-width dengan kontrol pan/zoom, tata letak *barycenter* untuk meminimalkan persilangan garis, sorotan sirkuit prasyarat transitif (*upstream/downstream*), serta toggle kolom ke-9 untuk **Matkul Pilihan**.
-- **Katalog 3 Prodi Fasilkom UI**: Tersinkron dengan referensi [course.csui.dev](https://course.csui.dev/) untuk **Ilmu Komputer** (32 wajib + 38 pilihan), **Sistem Informasi** (32 wajib + 28 pilihan), dan **Kecerdasan Artifisial** (31 wajib + 15 pilihan).
+- **Kanvas DAG 8 Semester Interaktif**: Graf kurikulum layar penuh dengan pan/zoom, tata letak *barycenter* agar garis prasyarat tidak banyak bersilangan, sorotan jalur prasyarat (*upstream* dan *downstream*), serta tombol toggle kolom ke-9 untuk **Matkul Pilihan**.
+- **Data 3 Prodi Fasilkom UI**: Diambil mengacu pada [course.csui.dev](https://course.csui.dev/) untuk **Ilmu Komputer** (32 wajib + 38 pilihan), **Sistem Informasi** (32 wajib + 28 pilihan), dan **Kecerdasan Artifisial** (31 wajib + 15 pilihan).
 - **Aturan Akademik UI & Fasilkom**:
-  - Standar kelulusan prasyarat minimal **C** disertai peringatan risiko untuk nilai **D/E**.
-  - Dukungan prasyarat lunak (*soft prerequisites*) dengan garis putus-putus.
-  - Deteksi paritas semester **Gasal/Genap** dari digit ke-8 kode mata kuliah serta blokir sodok untuk mata kuliah **Semester 6+**.
-  - Perhitungan anggaran **Wajib + Sodok <= Jatah SKS** lengkap dengan simulasi tunda mata kuliah wajib.
+  - Syarat lulus prasyarat minimal **C** dengan peringatan risiko kalau nilai **D** atau **E**.
+  - Prasyarat lunak (*soft prerequisites*) ditandai dengan garis putus-putus.
+  - Deteksi semester **Gasal/Genap** dari digit ke-8 kode matkul, plus blokir sodok untuk mata kuliah **Semester 6 ke atas**.
+  - Hitungan batas SKS **Wajib + Sodok <= Jatah SKS** beserta simulasi menunda mata kuliah wajib.
+  - Status matkul lulus manual, rencana sodok, dan matkul wajib yang ditunda tersimpan per akun di SQLite lewat `/api/curriculum/plan`.
 
 ### Sinkronisasi SSO UI & SCELE
 
-- Autentikasi melalui **SSO UI CAS 2.0** (`/api/auth/sso/login`) atau sesi lokal, lalu hubungkan akun **SCELE** (`scele.cs.ui.ac.id`) via kredensial atau token Moodle Web Services untuk menyinkronkan daftar mata kuliah, tugas, dan komponen nilai.
+- Login lewat **SSO UI CAS 2.0** (`/api/auth/sso/login`), akun demo lokal, atau langsung hubungkan **SCELE** (`scele.cs.ui.ac.id`) memakai kredensial atau token Moodle Web Services untuk menarik daftar mata kuliah, tugas, dan komponen nilai.
 
-### Papan Tugas Terpadu (`/assignments`)
+### Daftar Tugas Terpadu (`/assignments`)
 
-- Konsolidasi tugas dari SCELE maupun input manual dalam satu tampilan dengan filter status (`todo`, `in_progress`, `done`), mata kuliah, jenis sumber/latihan, serta pengurutan otomatis berdasarkan tenggat waktu terdekat.
+- Menggabungkan tugas dari hasil sinkronisasi SCELE dan tugas yang dibuat manual dalam satu halaman.
+- Mendukung filter status (`todo`, `in_progress`, `done`), mata kuliah, serta jenis tugas, dan otomatis diurutkan berdasarkan tenggat terdekat.
 
 ### Nilai, Rubrik BRP & Prediksi IPK (`/gpa`)
 
-- Kelola bobot komponen **rubrik BRP Fasilkom** (`kuis`, `tugas`, `kelompok`, `praktikum`, `uts`, `uas`, `partisipasi`, `lainnya`) dalam mode kalkulasi *projected*, *accumulated*, atau *manual*, plus simulator target IPK skala `4.00`.
+- Mengatur bobot komponen **rubrik BRP Fasilkom** (`kuis`, `tugas`, `kelompok`, `praktikum`, `uts`, `uas`, `partisipasi`, `lainnya`) dalam mode hitung *projected*, *accumulated*, atau *manual*, ditambah kalkulator target IPK skala `4.00`.
 
 ### Statistik Akademik (`/all-time`)
 
-- Ringkasan historis performa akademik lintas semester: distribusi mutu nilai, performa per mata kuliah, progres penyelesaian tugas, dan komposisi SKS.
+- Menampilkan catatan nilai dari semester ke semester: sebaran mutu nilai, performa tiap mata kuliah, progres tugas yang selesai, dan komposisi SKS.
 
 ---
 
@@ -70,17 +72,17 @@
   <tr>
     <td width="50%">
       <a href="docs/assets/preview-overview.png">
-        <img src="docs/assets/preview-overview.png" alt="Ringkasan Workspace SceleFlow" width="100%" />
+        <img src="docs/assets/preview-overview.png" alt="Ringkasan SceleFlow" width="100%" />
       </a>
       <br />
-      <strong>Ringkasan (<code>/</code>)</strong> — Kartu metrik semester aktif, status sinkronisasi SCELE, dan agenda tugas terdekat.
+      <strong>Ringkasan (<code>/</code>)</strong>: Kartu metrik semester aktif, status sinkronisasi SCELE, dan daftar tugas terdekat.
     </td>
     <td width="50%">
       <a href="docs/assets/preview-analytics.png">
         <img src="docs/assets/preview-analytics.png" alt="Statistik Akademik SceleFlow" width="100%" />
       </a>
       <br />
-      <strong>Statistik (<code>/all-time</code>)</strong> — Grafik distribusi nilai, performa mata kuliah, status tugas, dan komposisi SKS.
+      <strong>Statistik (<code>/all-time</code>)</strong>: Grafik sebaran nilai, performa per mata kuliah, status tugas, dan komposisi SKS.
     </td>
   </tr>
   <tr>
@@ -89,14 +91,14 @@
         <img src="docs/assets/preview-assignments.png" alt="Papan Tugas Terpadu SceleFlow" width="100%" />
       </a>
       <br />
-      <strong>Tugas (<code>/assignments</code>)</strong> — Papan tugas terpadu dengan filter status, mata kuliah, dan penanda tenggat SCELE.
+      <strong>Tugas (<code>/assignments</code>)</strong>: Daftar tugas dari SCELE dan input manual lengkap dengan filter status dan tenggat.
     </td>
     <td width="50%">
       <a href="docs/assets/preview-gpa.png">
         <img src="docs/assets/preview-gpa.png" alt="Nilai, Rubrik BRP & Prediksi IPK SceleFlow" width="100%" />
       </a>
       <br />
-      <strong>Nilai &amp; IPK (<code>/gpa</code>)</strong> — Inspektor komponen rubrik BRP Fasilkom dan kalkulator target IPK skala 4.00.
+      <strong>Nilai &amp; IPK (<code>/gpa</code>)</strong>: Editor komponen rubrik BRP Fasilkom dan kalkulator target IPK skala 4.00.
     </td>
   </tr>
 </table>
@@ -125,9 +127,19 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Frontend** | `React 19`, `Vite 8`, `TypeScript`, `Tailwind CSS v4` | Antarmuka SPA, React Compiler, dan kanvas graf kurikulum |
 | **Routing & State** | `TanStack Router`, `TanStack Query`, `Motion` | Routing berbasis file, cache API, dan transisi UI |
-| **Backend** | `FastAPI`, `Uvicorn`, `Pydantic v2`, `httpx`, `BeautifulSoup4` | REST API, validasi skema, klien CAS SSO UI, dan adapter SCELE |
+| **Backend** | `FastAPI`, `Uvicorn`, `Pydantic v2`, `httpx`, `BeautifulSoup4` | REST API, validasi payload, klien CAS SSO UI, dan adapter SCELE |
 | **Database** | `SQLite` (`sqlite3`) | Penyimpanan lokal di `apps/api/local.db` dengan inisialisasi skema otomatis |
-| **Shared** | `@ddp/shared` (`Zod`) | Kontrak skema bersama, kalkulator IPK/rubrik, dan katalog kurikulum |
+| **Shared** | `@ddp/shared` (`Zod`) | Skema bersama, kalkulator IPK/rubrik, dan data katalog kurikulum |
+
+### Alasan Pemilihan Teknologi & Cara Kerja
+
+- **Vite + React (`apps/web`)**: Dipilih karena tim memang sudah lebih terbiasa bekerja dengan ekosistem Vite dan React. Saat mengerjakan halaman yang punya banyak interaksi state (seperti kanvas Peta Graf Kurikulum, filter papan tugas, dan edit bobot rubrik BRP), HMR milik Vite membuat perubahan UI cepat terlihat di browser tanpa reload penuh. Navigasi memakai **TanStack Router** berbasis file di `src/routes/`, pengambilan dan cache data API ditangani **TanStack Query**, dan saat development Vite mem-proxy semua request `/api/*` dari port `5173` ke backend FastAPI di `3001`.
+- **FastAPI + Python (`apps/api`)**: Sama seperti frontend, Python sudah familier bagi tim karena sesuai dengan materi DDP. Selain faktor familiaritas, fitur bawaan FastAPI memang cocok untuk kebutuhan backend SceleFlow:
+  - **Dukungan `async` dengan `httpx`**: dipakai waktu menghubungi SSO UI CAS 2.0 dan SCELE Moodle Web Services agar request eksternal yang agak lambat tidak menahan request lain di server.
+  - **Validasi otomatis dengan Pydantic v2 (`app/schemas.py`)**: payload seperti bobot rubrik BRP, pembaruan tugas, dan rencana kurikulum dicek tipe dan batasannya sebelum menyentuh database.
+  - **Dokumentasi Swagger otomatis (`/docs`)**: membantu tim dan penguji mengetes tiap endpoint langsung dari browser tanpa perlu membuka Postman terpisah.
+  - **Struktur modular lewat `APIRouter`**: endpoint dipecah berdasarkan domain (`auth.py`, `courses.py`, `assignments.py`, `lms.py`, `curriculum.py`), sehingga pembagian tugas di tim tetap rapi.
+- **SQLite (`apps/api/local.db`)**: Dipakai supaya project ini bisa langsung dijalankan secara lokal tanpa perlu install atau setup server database tambahan. Skema tabel (termasuk `curriculum_plans` dan kolom `owner_id` untuk memisahkan data akun demo dari akun asli) dibuat dan dimigrasi otomatis di `app/db.py` setiap kali FastAPI dinyalakan.
 
 ### Struktur Direktori
 
@@ -136,8 +148,8 @@ project_ddp/
 ├── apps/
 │   ├── api/
 │   │   ├── app/
-│   │   │   ├── routers/          # auth.py, courses.py, assignments.py, lms.py
-│   │   │   ├── services/         # gpa.py, rubric.py, scele_adapter.py, sso_ui.py, sync_service.py, ui_org_map.py
+│   │   │   ├── routers/          # auth.py, courses.py, assignments.py, lms.py, curriculum.py
+│   │   │   ├── services/         # demo_account.py, gpa.py, rubric.py, scele_adapter.py, sso_ui.py, sync_service.py, ui_org_map.py
 │   │   │   ├── db.py             # Koneksi SQLite & migrasi skema otomatis
 │   │   │   ├── main.py           # Entrypoint FastAPI & /api/health
 │   │   │   └── schemas.py        # Model Pydantic v2
@@ -148,7 +160,7 @@ project_ddp/
 │   └── web/
 │       ├── src/
 │       │   ├── components/       # curriculum/, dashboard/, assignments/, gpa/, brand/, ui/
-│       │   ├── data/             # Preset data demo & pratinjau
+│       │   ├── data/             # Data pratinjau & utilitas tampilan
 │       │   ├── lib/              # Klien API, QueryClient, dan utilitas
 │       │   ├── routes/           # index.tsx, curriculum.tsx, assignments.tsx, gpa.tsx, all-time.tsx, login.tsx
 │       │   └── main.tsx
@@ -159,7 +171,7 @@ project_ddp/
 │       ├── src/                  # curriculum.ts, gpa.ts, rubric.ts, schemas.ts, index.ts
 │       └── package.json
 ├── docs/
-│   └── assets/                   # Screenshot showcase untuk README
+│   └── assets/                   # Screenshot & logo SVG SceleFlow
 ├── .env.example
 └── package.json
 ```
@@ -201,17 +213,34 @@ project_ddp/
    apps/api/.venv/bin/pip install -r apps/api/requirements.txt
    ```
 
-4. Jalankan server development frontend dan backend secara bersamaan:
+4. Aktifkan virtual environment `apps/api/.venv` terlebih dahulu (karena `apps/api/package.json` menjalankan `python run.py --reload` dari shell aktif), lalu nyalakan server frontend dan backend bersamaan:
 
-   ```bash
+   ```powershell
+   # Windows PowerShell
+   apps\api\.venv\Scripts\Activate.ps1
    npm run dev
    ```
 
-   Database SQLite lokal (`apps/api/local.db`) dibuat dan dimigrasi secara otomatis saat FastAPI pertama kali dijalankan—tidak perlu perintah migrasi manual.
+   ```bash
+   # macOS / Linux
+   source apps/api/.venv/bin/activate
+   npm run dev
+   ```
+
+   File database SQLite lokal (`apps/api/local.db`) dibuat dan dimigrasi otomatis saat FastAPI pertama kali dijalankan, jadi tidak perlu menjalankan perintah migrasi terpisah.
 
    - **Frontend**: `http://localhost:5173`
    - **Backend API**: `http://localhost:3001`
    - **Swagger / OpenAPI Docs**: `http://localhost:3001/docs`
+
+### Akun Demo
+
+Untuk mencoba aplikasi tanpa login SSO UI asli, pakai akun demo bawaan lewat tombol **Masuk Akun Demo** di `/login` atau login manual dengan kredensial berikut:
+
+- **Username**: `demo.ilkom`
+- **Password**: `demo123`
+
+Akun demo memakai profil mahasiswa **S1 Ilmu Komputer** yang sudah menyelesaikan Semester 1 (6 mata kuliah, 18 SKS, IP `3.73`), lengkap dengan rincian nilai seperti Kuis 1-4, Lab, Keaktifan 5%, UTS/UAS, dan daftar tugas yang berstatus `done`. Data akun demo dipisahkan lewat kolom `owner_id` di SQLite sehingga tidak tercampur dengan data pengguna SSO UI asli.
 
 ### Daftar Perintah
 
@@ -221,8 +250,8 @@ project_ddp/
 | `npm run dev:web` | Menjalankan dev server Vite frontend saja |
 | `npm run dev:api` | Menjalankan server API FastAPI (`python run.py --reload`) saja |
 | `npm run build` | Membangun bundle produksi frontend (`@ddp/web`) |
-| `npm run typecheck` | Menjalankan pengecekan tipe TypeScript & kompilasi Python di seluruh workspace |
-| `apps/api/.venv/Scripts/pytest.exe -v` | Menjalankan suite pengujian unit & API backend (`apps/api/tests/test_api.py`) |
+| `npm run typecheck` | Menjalankan pengecekan tipe TypeScript dan kompilasi Python di seluruh workspace |
+| `apps/api/.venv/Scripts/pytest.exe -v` | Menjalankan suite test API backend (`apps/api/tests/test_api.py`) di Windows (atau `apps/api/.venv/bin/pytest -v` di macOS/Linux) |
 
 ---
 
@@ -234,12 +263,14 @@ project_ddp/
 | :--- | :--- | :--- |
 | **Health** | `GET /api/health` | Status layanan API, runtime `python-fastapi`, dan timestamp |
 | **Auth** | `POST /api/auth/login` *(alias `/api/auth/sso/credentials`)* | Login langsung dengan kredensial SSO UI / SCELE |
-| **Auth** | `GET /api/auth/sso/login` · `GET /api/auth/sso/callback` | Alur redirect & validasi tiket SSO UI CAS 2.0 |
+| **Auth** | `POST /api/auth/demo` | Masuk ke sesi akun demo terisolasi (`demo.ilkom`) |
+| **Auth** | `GET /api/auth/sso/login` · `GET /api/auth/sso/callback` | Alur redirect dan validasi tiket SSO UI CAS 2.0 |
 | **Auth** | `GET /api/auth/me` · `POST /api/auth/logout` | Cek sesi aktif pengguna dan keluar sesi |
 | **Auth** | `POST /api/auth/scele/token` · `DELETE /api/auth/scele/token` | Hubungkan atau putuskan token Web Services SCELE |
 | **Courses** | `GET /api/courses` (`?scope=current\|all&includeExcluded=true\|false`) | Daftar mata kuliah beserta ringkasan IPK/IPS |
 | **Courses** | `POST /api/courses` · `PATCH /api/courses/{course_id}` · `DELETE /api/courses/{course_id}` | Tambah, ubah nilai/rubrik BRP, dan hapus mata kuliah |
-| **Courses** | `POST /api/courses/gpa/predict` | Hitung IPK semester depan yang dibutuhkan untuk target IPK |
+| **Courses** | `POST /api/courses/gpa/predict` | Hitung IP semester depan yang dibutuhkan untuk target IPK |
+| **Curriculum** | `GET /api/curriculum/plan` (`?program=ilkom\|si\|ai`) · `PUT /api/curriculum/plan` | Ambil dan simpan rencana kurikulum, matkul lulus manual, sodok, dan tunda per pengguna |
 | **Assignments** | `GET /api/assignments` (`?status=...&courseId=...&type=...`) | Daftar tugas terfilter dan terurut berdasarkan tenggat |
 | **Assignments** | `POST /api/assignments` · `PATCH /api/assignments/{assignment_id}` · `DELETE /api/assignments/{assignment_id}` | Tambah, perbarui status/tenggat, dan hapus tugas |
 | **LMS** | `GET /api/lms/status` · `POST /api/lms/sync` | Status koneksi SCELE dan pemicu sinkronisasi manual |

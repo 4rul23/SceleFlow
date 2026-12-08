@@ -557,7 +557,7 @@ function PanelBody({
             />
           ) : null}
           <SwitchRow
-            label="Tandai sudah lulus (lokal)"
+            label="Tandai sudah lulus"
             checked={isManuallyCompleted}
             disabled={matchedAccountCourse !== null}
             accent="success"

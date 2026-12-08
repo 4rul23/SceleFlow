@@ -7,6 +7,7 @@ import type {
   CoursesListResponse,
   CreateAssignmentInput,
   CreateCourseInput,
+  FasilkomProgramKey,
   LmsSettingsInput,
   LmsStatusResponse,
   LmsSyncResponse,
@@ -62,6 +63,23 @@ export interface HealthResponse {
   ok: boolean;
   service: string;
   timestamp: number;
+}
+
+export interface CurriculumPlanResponse {
+  programKey: FasilkomProgramKey;
+  currentSemester: number | null;
+  manualCompletedIds: string[];
+  plannedSodokIds: string[];
+  deferredCompulsoryIds: string[];
+  updatedAt: number | null;
+}
+
+export interface SaveCurriculumPlanInput {
+  programKey: FasilkomProgramKey;
+  currentSemester: number | null;
+  manualCompletedIds: string[];
+  plannedSodokIds: string[];
+  deferredCompulsoryIds: string[];
 }
 
 export const api = {
@@ -204,5 +222,17 @@ export const api = {
         "/api/lms/disconnect",
         { method: "POST" }
       ),
+  },
+
+  curriculum: {
+    getPlan: (programKey: FasilkomProgramKey) =>
+      request<CurriculumPlanResponse>(
+        `/api/curriculum/plan?program=${encodeURIComponent(programKey)}`
+      ),
+    savePlan: (input: SaveCurriculumPlanInput) =>
+      request<CurriculumPlanResponse>("/api/curriculum/plan", {
+        method: "PUT",
+        body: JSON.stringify(input),
+      }),
   },
 };

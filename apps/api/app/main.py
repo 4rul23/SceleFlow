@@ -20,6 +20,7 @@ from app.routers import (
     assignments_router,
     auth_router,
     courses_router,
+    curriculum_router,
     lms_router,
 )
 from app.services.sync_service import (
@@ -146,5 +147,6 @@ async def health() -> dict[str, Any]:
 
 app.include_router(auth_router)
 app.include_router(courses_router)
+app.include_router(curriculum_router)
 app.include_router(assignments_router)
 app.include_router(lms_router)

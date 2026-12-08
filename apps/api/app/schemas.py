@@ -317,3 +317,22 @@ class AuthMeResponse(CamelModel):
 class AuthLogoutResponse(CamelModel):
     ok: bool
     sso_logout_url: str = Field(alias="ssoLogoutUrl")
+
+
+FasilkomProgramKey = Literal["ilkom", "si", "ai"]
+
+
+class CurriculumPlanInput(CamelModel):
+    program_key: FasilkomProgramKey = Field(alias="programKey")
+    current_semester: int | None = Field(
+        default=None, ge=1, le=8, alias="currentSemester"
+    )
+    manual_completed_ids: list[str] = Field(
+        default_factory=list, max_length=200, alias="manualCompletedIds"
+    )
+    planned_sodok_ids: list[str] = Field(
+        default_factory=list, max_length=200, alias="plannedSodokIds"
+    )
+    deferred_compulsory_ids: list[str] = Field(
+        default_factory=list, max_length=200, alias="deferredCompulsoryIds"
+    )

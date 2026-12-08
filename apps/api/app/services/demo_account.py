@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import sqlite3
 import time
@@ -11,7 +10,7 @@ from typing import Any
 from fastapi import Request
 
 from app.services.gpa import resolve_course_grade
-from app.services.rubric import RUBRIC_PRESETS
+from app.services.rubric import evaluate_course_rubric, validate_course_rubric
 from app.services.sso_ui import SSO_SESSION_COOKIE_NAME
 
 DEMO_USER_ID = "demo-ilkom-sem1"
@@ -22,6 +21,7 @@ DEMO_NPM = "2506000001"
 DEMO_FACULTY = "Fakultas Ilmu Komputer"
 DEMO_STUDY_PROGRAM = "S1 Ilmu Komputer"
 DEMO_SEMESTER_LABEL = "Gasal 2025/2026"
+DEMO_SEED_VERSION = "demo-v2"
 
 _DEMO_COURSES: tuple[dict[str, Any], ...] = (
     {
@@ -29,11 +29,87 @@ _DEMO_COURSES: tuple[dict[str, Any], ...] = (
         "code": "CSGE601020",
         "name": "Dasar-Dasar Pemrograman 1",
         "credits": 4,
-        "numeric_score": 88.3,
-        "preset": "ddp1",
-        "component_scores": (90.0, 85.0, 88.0, 84.0, 81.0),
+        "template_key": "ddp1",
+        "components": (
+            {
+                "id": "ddp1-lab",
+                "name": "Praktikum Lab",
+                "category": "praktikum",
+                "weight": 15,
+                "frequencyNote": "10x",
+                "item_module": "assign",
+                "items": (
+                    ("Lab 00", 95.0),
+                    ("Lab 01", 92.0),
+                    ("Lab 02", 90.0),
+                    ("Lab 03", 94.0),
+                    ("Lab 04", 88.0),
+                    ("Lab 05", 91.0),
+                    ("Lab 06", 89.0),
+                    ("Lab 07", 93.0),
+                    ("Lab 08", 90.0),
+                    ("Lab 09", 92.0),
+                ),
+            },
+            {
+                "id": "ddp1-kuis",
+                "name": "Kuis",
+                "category": "kuis",
+                "weight": 10,
+                "frequencyNote": "4x",
+                "item_module": "quiz",
+                "items": (
+                    ("Kuis 1", 88.0),
+                    ("Kuis 2", 84.0),
+                    ("Kuis 3", 90.0),
+                    ("Kuis 4", 86.0),
+                ),
+            },
+            {
+                "id": "ddp1-tp",
+                "name": "Tugas Pemrograman & Proyek",
+                "category": "kelompok",
+                "weight": 15,
+                "frequencyNote": "4x",
+                "item_module": "assign",
+                "items": (
+                    ("TP 1", 92.0),
+                    ("TP 2", 88.0),
+                    ("TP 3", 90.0),
+                    ("TP 4 (Proyek Akhir)", 94.0),
+                ),
+            },
+            {
+                "id": "ddp1-uts",
+                "name": "UTS",
+                "category": "uts",
+                "weight": 25,
+                "frequencyNote": "1x",
+                "item_module": "quiz",
+                "items": (("UTS", 86.0),),
+            },
+            {
+                "id": "ddp1-uas",
+                "name": "UAS",
+                "category": "uas",
+                "weight": 30,
+                "frequencyNote": "1x",
+                "item_module": "quiz",
+                "items": (("UAS", 85.0),),
+            },
+            {
+                "id": "ddp1-keaktifan",
+                "name": "Keaktifan",
+                "category": "partisipasi",
+                "weight": 5,
+                "frequencyNote": "1x",
+                "item_module": "attendance",
+                "items": (("Keaktifan Kelas & Diskusi", 94.0),),
+            },
+        ),
         "assignments": (
-            ("Lab 01 - 10 Lengkap (Python Dasar & Rekursi)", "2025-11-28T17:00:00Z"),
+            ("Lab 00 - 09 Lengkap (Python Dasar & Rekursi)", "2025-11-28T17:00:00Z"),
+            ("Kuis 1 DDP 1 (Kontrol Alur & Fungsi)", "2025-10-08T10:00:00Z"),
             ("UTS Dasar-Dasar Pemrograman 1", "2025-10-22T09:00:00Z"),
             ("UAS Dasar-Dasar Pemrograman 1", "2025-12-12T09:00:00Z"),
         ),
@@ -43,11 +119,79 @@ _DEMO_COURSES: tuple[dict[str, Any], ...] = (
         "code": "CSGE601012",
         "name": "Kalkulus 1",
         "credits": 3,
-        "numeric_score": 77.4,
-        "preset": "kalkulus1",
-        "component_scores": (80.0, 78.0, 76.0, 77.0, 77.0),
+        "template_key": "kalkulus1",
+        "components": (
+            {
+                "id": "kalkulus1-tugas-ind",
+                "name": "Tugas Individu",
+                "category": "tugas",
+                "weight": 15,
+                "frequencyNote": "4x",
+                "item_module": "assign",
+                "items": (
+                    ("Tugas Individu 1", 82.0),
+                    ("Tugas Individu 2", 78.0),
+                    ("Tugas Individu 3", 84.0),
+                    ("Tugas Individu 4", 80.0),
+                ),
+            },
+            {
+                "id": "kalkulus1-tugas-kel",
+                "name": "Tugas Kelompok",
+                "category": "kelompok",
+                "weight": 10,
+                "frequencyNote": "2x",
+                "item_module": "assign",
+                "items": (
+                    ("Tugas Kelompok 1", 80.0),
+                    ("Tugas Kelompok 2", 76.0),
+                ),
+            },
+            {
+                "id": "kalkulus1-kuis",
+                "name": "Kuis / Latihan Kelas",
+                "category": "kuis",
+                "weight": 15,
+                "frequencyNote": "4x",
+                "item_module": "quiz",
+                "items": (
+                    ("Kuis 1", 74.0),
+                    ("Kuis 2", 78.0),
+                    ("Kuis 3", 72.0),
+                    ("Kuis 4", 80.0),
+                ),
+            },
+            {
+                "id": "kalkulus1-uts",
+                "name": "UTS",
+                "category": "uts",
+                "weight": 25,
+                "frequencyNote": "1x",
+                "item_module": "quiz",
+                "items": (("UTS", 76.0),),
+            },
+            {
+                "id": "kalkulus1-uas",
+                "name": "UAS",
+                "category": "uas",
+                "weight": 30,
+                "frequencyNote": "1x",
+                "item_module": "quiz",
+                "items": (("UAS", 77.0),),
+            },
+            {
+                "id": "kalkulus1-keaktifan",
+                "name": "Keaktifan",
+                "category": "partisipasi",
+                "weight": 5,
+                "frequencyNote": "1x",
+                "item_module": "attendance",
+                "items": (("Keaktifan Kelas & Diskusi", 85.0),),
+            },
+        ),
         "assignments": (
             ("Tugas Individu 1 - 4 (Limit, Turunan & Integral)", "2025-11-25T23:59:00Z"),
+            ("Kuis 1 Kalkulus 1 (Limit & Kekontinuan)", "2025-10-06T10:00:00Z"),
             ("UTS Kalkulus 1", "2025-10-24T09:00:00Z"),
             ("UAS Kalkulus 1", "2025-12-14T09:00:00Z"),
         ),
@@ -57,11 +201,71 @@ _DEMO_COURSES: tuple[dict[str, Any], ...] = (
         "code": "CSGE601010",
         "name": "Matematika Diskret 1",
         "credits": 3,
-        "numeric_score": 82.4,
-        "preset": "matdis1",
-        "component_scores": (88.0, 84.0, 80.0, 81.0),
+        "template_key": "matdis1",
+        "components": (
+            {
+                "id": "matdis1-prequiz",
+                "name": "Pre-Class Quiz",
+                "category": "kuis",
+                "weight": 15,
+                "frequencyNote": "8x",
+                "item_module": "quiz",
+                "items": (
+                    ("Pre-Class Quiz 1", 90.0),
+                    ("Pre-Class Quiz 2", 88.0),
+                    ("Pre-Class Quiz 3", 86.0),
+                    ("Pre-Class Quiz 4", 92.0),
+                    ("Pre-Class Quiz 5", 84.0),
+                    ("Pre-Class Quiz 6", 88.0),
+                    ("Pre-Class Quiz 7", 90.0),
+                    ("Pre-Class Quiz 8", 86.0),
+                ),
+            },
+            {
+                "id": "matdis1-kuis",
+                "name": "Kuis & In-Class Quiz",
+                "category": "kuis",
+                "weight": 20,
+                "frequencyNote": "4x",
+                "item_module": "quiz",
+                "items": (
+                    ("Kuis 1", 82.0),
+                    ("Kuis 2", 86.0),
+                    ("Kuis 3", 80.0),
+                    ("Kuis 4", 84.0),
+                ),
+            },
+            {
+                "id": "matdis1-uts",
+                "name": "UTS",
+                "category": "uts",
+                "weight": 30,
+                "frequencyNote": "1x",
+                "item_module": "quiz",
+                "items": (("UTS", 80.0),),
+            },
+            {
+                "id": "matdis1-uas",
+                "name": "UAS",
+                "category": "uas",
+                "weight": 30,
+                "frequencyNote": "1x",
+                "item_module": "quiz",
+                "items": (("UAS", 81.0),),
+            },
+            {
+                "id": "matdis1-keaktifan",
+                "name": "Keaktifan",
+                "category": "partisipasi",
+                "weight": 5,
+                "frequencyNote": "1x",
+                "item_module": "attendance",
+                "items": (("Keaktifan Kelas & Diskusi", 88.0),),
+            },
+        ),
         "assignments": (
-            ("Pre-Class Quiz W1 - W12 Lengkap", "2025-11-27T21:00:00Z"),
+            ("Pre-Class Quiz 1 - 8 Lengkap", "2025-11-27T21:00:00Z"),
+            ("Kuis 2 Matematika Diskret 1 (Induksi & Relasi)", "2025-11-10T13:00:00Z"),
             ("UTS Matematika Diskret 1", "2025-10-21T13:00:00Z"),
             ("UAS Matematika Diskret 1", "2025-12-11T13:00:00Z"),
         ),
@@ -71,11 +275,95 @@ _DEMO_COURSES: tuple[dict[str, Any], ...] = (
         "code": "CSCM601150",
         "name": "Pengantar Sistem Digital",
         "credits": 4,
-        "numeric_score": 81.6,
-        "preset": "psd",
-        "component_scores": (86.0, 84.0, 80.0, 85.0, 78.0, 80.0),
+        "template_key": "psd",
+        "components": (
+            {
+                "id": "psd-lab",
+                "name": "Praktikum Lab",
+                "category": "praktikum",
+                "weight": 15,
+                "frequencyNote": "6x",
+                "item_module": "assign",
+                "items": (
+                    ("Lab 1", 86.0),
+                    ("Lab 2", 84.0),
+                    ("Lab 3", 88.0),
+                    ("Lab 4", 82.0),
+                    ("Lab 5", 85.0),
+                    ("Lab 6", 87.0),
+                ),
+            },
+            {
+                "id": "psd-tugas",
+                "name": "Tugas Mandiri",
+                "category": "tugas",
+                "weight": 10,
+                "frequencyNote": "4x",
+                "item_module": "assign",
+                "items": (
+                    ("Tugas Mandiri 1", 84.0),
+                    ("Tugas Mandiri 2", 82.0),
+                    ("Tugas Mandiri 3", 86.0),
+                    ("Tugas Mandiri 4", 84.0),
+                ),
+            },
+            {
+                "id": "psd-kuis",
+                "name": "Kuis",
+                "category": "kuis",
+                "weight": 10,
+                "frequencyNote": "4x",
+                "item_module": "quiz",
+                "items": (
+                    ("Kuis 1", 78.0),
+                    ("Kuis 2", 82.0),
+                    ("Kuis 3", 80.0),
+                    ("Kuis 4", 84.0),
+                ),
+            },
+            {
+                "id": "psd-proyek",
+                "name": "Proyek Akhir Kelompok",
+                "category": "kelompok",
+                "weight": 10,
+                "frequencyNote": "2x",
+                "item_module": "assign",
+                "items": (
+                    ("Proposal Proyek Digital", 84.0),
+                    ("Demo Proyek Akhir", 86.0),
+                ),
+            },
+            {
+                "id": "psd-uts",
+                "name": "UTS",
+                "category": "uts",
+                "weight": 25,
+                "frequencyNote": "1x",
+                "item_module": "quiz",
+                "items": (("UTS", 79.0),),
+            },
+            {
+                "id": "psd-uas",
+                "name": "UAS",
+                "category": "uas",
+                "weight": 25,
+                "frequencyNote": "1x",
+                "item_module": "quiz",
+                "items": (("UAS", 80.0),),
+            },
+            {
+                "id": "psd-keaktifan",
+                "name": "Keaktifan",
+                "category": "partisipasi",
+                "weight": 5,
+                "frequencyNote": "1x",
+                "item_module": "attendance",
+                "items": (("Keaktifan Kelas & Diskusi", 88.0),),
+            },
+        ),
         "assignments": (
-            ("Praktikum Lab & Proyek Akhir Digital", "2025-11-29T23:59:00Z"),
+            ("Praktikum Lab 1 - 6 & Tugas Mandiri 1 - 4", "2025-11-29T23:59:00Z"),
+            ("Kuis 1 Pengantar Sistem Digital (Gerbang Logika)", "2025-10-09T09:00:00Z"),
             ("UTS Pengantar Sistem Digital", "2025-10-23T09:00:00Z"),
             ("UAS Pengantar Sistem Digital", "2025-12-13T09:00:00Z"),
         ),
@@ -85,11 +373,65 @@ _DEMO_COURSES: tuple[dict[str, Any], ...] = (
         "code": "UIGE600004",
         "name": "MPK Agama",
         "credits": 2,
-        "numeric_score": 89.1,
-        "preset": "exam-task",
-        "component_scores": (90.0, 88.0, 89.0),
+        "template_key": "exam-task",
+        "components": (
+            {
+                "id": "agama-tugas",
+                "name": "Tugas & Kuis",
+                "category": "tugas",
+                "weight": 25,
+                "frequencyNote": "4x",
+                "item_module": "assign",
+                "items": (
+                    ("Kuis 1", 90.0),
+                    ("Kuis 2", 88.0),
+                    ("Esai Refleksi 1", 92.0),
+                    ("Esai Refleksi 2", 90.0),
+                ),
+            },
+            {
+                "id": "agama-kelompok",
+                "name": "Proyek & Diskusi Kelompok",
+                "category": "kelompok",
+                "weight": 15,
+                "frequencyNote": "2x",
+                "item_module": "assign",
+                "items": (
+                    ("Makalah Kelompok", 88.0),
+                    ("Presentasi Studi Kasus", 92.0),
+                ),
+            },
+            {
+                "id": "agama-uts",
+                "name": "UTS",
+                "category": "uts",
+                "weight": 25,
+                "frequencyNote": "1x",
+                "item_module": "quiz",
+                "items": (("UTS", 88.0),),
+            },
+            {
+                "id": "agama-uas",
+                "name": "UAS",
+                "category": "uas",
+                "weight": 30,
+                "frequencyNote": "1x",
+                "item_module": "quiz",
+                "items": (("UAS", 89.0),),
+            },
+            {
+                "id": "agama-keaktifan",
+                "name": "Keaktifan",
+                "category": "partisipasi",
+                "weight": 5,
+                "frequencyNote": "1x",
+                "item_module": "attendance",
+                "items": (("Keaktifan Kelas & Diskusi", 94.0),),
+            },
+        ),
         "assignments": (
-            ("Esai Refleksi Etika & Keberagaman", "2025-11-20T23:59:00Z"),
+            ("Esai Refleksi 1 - 2 (Etika & Keberagaman)", "2025-11-20T23:59:00Z"),
+            ("Kuis 2 MPK Agama (Nilai Ketuhanan & Sosial)", "2025-11-05T10:00:00Z"),
             ("UTS MPK Agama", "2025-10-20T10:00:00Z"),
             ("UAS MPK Agama", "2025-12-10T10:00:00Z"),
         ),
@@ -99,11 +441,65 @@ _DEMO_COURSES: tuple[dict[str, Any], ...] = (
         "code": "UIGE600003",
         "name": "MPK Bahasa Inggris",
         "credits": 2,
-        "numeric_score": 83.1,
-        "preset": "bing",
-        "component_scores": (85.0, 84.0, 81.0, 82.0),
+        "template_key": "bing",
+        "components": (
+            {
+                "id": "bing-tugas",
+                "name": "Tugas & Esai",
+                "category": "tugas",
+                "weight": 25,
+                "frequencyNote": "4x",
+                "item_module": "assign",
+                "items": (
+                    ("Academic Reading 1", 84.0),
+                    ("Academic Reading 2", 86.0),
+                    ("Kuis 1", 82.0),
+                    ("Kuis 2", 84.0),
+                ),
+            },
+            {
+                "id": "bing-presentasi",
+                "name": "Presentasi Kelompok",
+                "category": "kelompok",
+                "weight": 20,
+                "frequencyNote": "2x",
+                "item_module": "assign",
+                "items": (
+                    ("Outline Presentasi", 82.0),
+                    ("Presentasi Kelompok", 86.0),
+                ),
+            },
+            {
+                "id": "bing-uts",
+                "name": "UTS",
+                "category": "uts",
+                "weight": 25,
+                "frequencyNote": "1x",
+                "item_module": "quiz",
+                "items": (("UTS", 81.0),),
+            },
+            {
+                "id": "bing-uas",
+                "name": "UAS",
+                "category": "uas",
+                "weight": 25,
+                "frequencyNote": "1x",
+                "item_module": "quiz",
+                "items": (("UAS", 82.0),),
+            },
+            {
+                "id": "bing-keaktifan",
+                "name": "Keaktifan",
+                "category": "partisipasi",
+                "weight": 5,
+                "frequencyNote": "1x",
+                "item_module": "attendance",
+                "items": (("Keaktifan Kelas & Diskusi", 88.0),),
+            },
+        ),
         "assignments": (
-            ("Academic Reading Summary & Presentation", "2025-11-21T23:59:00Z"),
+            ("Academic Reading 1 - 2 & Presentasi Kelompok", "2025-11-21T23:59:00Z"),
+            ("Kuis 1 MPK Bahasa Inggris (Academic Vocabulary)", "2025-10-05T10:00:00Z"),
             ("UTS Bahasa Inggris", "2025-10-19T10:00:00Z"),
             ("UAS Bahasa Inggris", "2025-12-09T10:00:00Z"),
         ),
@@ -111,14 +507,122 @@ _DEMO_COURSES: tuple[dict[str, Any], ...] = (
 )
 
 
-def _build_graded_rubric_json(
-    preset_key: str, scores: tuple[float, ...]
-) -> str:
-    rubric = copy.deepcopy(RUBRIC_PRESETS[preset_key])
-    for idx, comp in enumerate(rubric["components"]):
-        if idx < len(scores):
-            comp["score"] = scores[idx]
-    return json.dumps(rubric)
+def _build_demo_rubric_and_grade_items(
+    seed: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    components: list[dict[str, Any]] = []
+    lms_grade_items: list[dict[str, Any]] = []
+    course_id = str(seed["id"])
+
+    for comp_spec in seed["components"]:
+        comp_id = str(comp_spec["id"])
+        item_module = str(comp_spec["item_module"])
+        sub_items: list[dict[str, Any]] = []
+        scores: list[float] = []
+
+        for idx, (item_name, raw_score) in enumerate(comp_spec["items"], start=1):
+            score = round(float(raw_score), 2)
+            grade_item_id = f"{course_id}:{comp_id}:gi-{idx}"
+            sub_items.append(
+                {
+                    "id": f"{comp_id}-item-{idx}",
+                    "name": item_name,
+                    "score": score,
+                    "lmsGradeItemId": grade_item_id,
+                }
+            )
+            lms_grade_items.append(
+                {
+                    "id": grade_item_id,
+                    "name": item_name,
+                    "itemModule": item_module,
+                    "score": score,
+                    "maxScore": 100.0,
+                    "percentage": score,
+                }
+            )
+            scores.append(score)
+
+        avg_score = round(sum(scores) / len(scores), 2) if scores else None
+        components.append(
+            {
+                "id": comp_id,
+                "name": comp_spec["name"],
+                "category": comp_spec["category"],
+                "weight": comp_spec["weight"],
+                "frequencyNote": comp_spec["frequencyNote"],
+                "score": avg_score,
+                "items": sub_items,
+            }
+        )
+
+    rubric_dict: dict[str, Any] = {
+        "templateKey": seed["template_key"],
+        "maxScoreCap": 100,
+        "gradeMode": "projected",
+        "components": components,
+    }
+    return rubric_dict, lms_grade_items
+
+
+def _insert_demo_courses(conn: sqlite3.Connection, now: int) -> None:
+    for offset, seed in enumerate(_DEMO_COURSES):
+        rubric_dict, lms_grade_items = _build_demo_rubric_and_grade_items(seed)
+        validated_rubric = validate_course_rubric(rubric_dict)
+        evaluated = evaluate_course_rubric(validated_rubric)
+        grade = resolve_course_grade(numeric_score=evaluated["effectiveScore"])
+        lms_course_id = f"{DEMO_SEED_VERSION}:{seed['id']}"
+
+        conn.execute(
+            """
+            INSERT INTO courses (
+                id, owner_id, code, name, semester, semester_label,
+                is_current_semester, is_excluded, credits,
+                numeric_score, letter_grade, grade_point,
+                source, lms_course_id, rubric_json,
+                lms_grade_items_json, updated_at
+            ) VALUES (?, ?, ?, ?, 1, ?, 0, 0, ?, ?, ?, ?, 'manual', ?, ?, ?, ?)
+            """,
+            (
+                seed["id"],
+                DEMO_USER_ID,
+                seed["code"],
+                seed["name"],
+                DEMO_SEMESTER_LABEL,
+                seed["credits"],
+                grade["numericScore"],
+                grade["letterGrade"],
+                grade["gradePoint"],
+                lms_course_id,
+                json.dumps(validated_rubric.model_dump(by_alias=True)),
+                json.dumps(lms_grade_items),
+                now - offset * 1000,
+            ),
+        )
+
+
+def _insert_demo_assignments(conn: sqlite3.Connection, now: int) -> None:
+    idx = 0
+    for seed in _DEMO_COURSES:
+        for title, due_at in seed["assignments"]:
+            idx += 1
+            conn.execute(
+                """
+                INSERT INTO assignments (
+                    id, owner_id, course_id, course_name, title, due_at, status,
+                    source, lms_assignment_id, lms_url, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'done', 'manual', NULL, NULL, ?)
+                """,
+                (
+                    f"demo-sem1-asgn-{idx:02d}",
+                    DEMO_USER_ID,
+                    seed["id"],
+                    seed["name"],
+                    title,
+                    due_at,
+                    now - idx * 1000,
+                ),
+            )
 
 
 def is_demo_credentials(username: str, password: str) -> bool:
@@ -152,7 +656,7 @@ def resolve_active_demo_owner(request: Request) -> str | None:
 def ensure_demo_account_seeded(
     conn: sqlite3.Connection, now: int
 ) -> sqlite3.Row:
-    """Ensure the isolated Semester 1 Ilkom demo user, 6 courses (IP 3.73), and 18 done assignments exist."""
+    """Ensure the isolated Semester 1 Ilkom demo user, 6 demo-v2 courses (IP 3.73), and 24 done assignments exist."""
     existing_user = conn.execute(
         "SELECT id FROM users WHERE id = ? LIMIT 1",
         (DEMO_USER_ID,),
@@ -203,68 +707,33 @@ def ensure_demo_account_seeded(
             ),
         )
 
-    course_count_row = conn.execute(
-        "SELECT COUNT(*) AS cnt FROM courses WHERE owner_id = ?",
-        (DEMO_USER_ID,),
+    course_stats = conn.execute(
+        """
+        SELECT
+            COUNT(*) AS total_cnt,
+            COALESCE(SUM(CASE WHEN lms_course_id LIKE ? THEN 1 ELSE 0 END), 0) AS v2_cnt
+        FROM courses
+        WHERE owner_id = ?
+        """,
+        (f"{DEMO_SEED_VERSION}:%", DEMO_USER_ID),
     ).fetchone()
-    if course_count_row is None or int(course_count_row["cnt"]) == 0:
-        for offset, seed in enumerate(_DEMO_COURSES):
-            grade = resolve_course_grade(numeric_score=float(seed["numeric_score"]))
-            rubric_json = _build_graded_rubric_json(
-                str(seed["preset"]),
-                tuple(seed["component_scores"]),
-            )
-            conn.execute(
-                """
-                INSERT INTO courses (
-                    id, owner_id, code, name, semester, semester_label,
-                    is_current_semester, is_excluded, credits,
-                    numeric_score, letter_grade, grade_point,
-                    source, lms_course_id, rubric_json,
-                    lms_grade_items_json, updated_at
-                ) VALUES (?, ?, ?, ?, 1, ?, 0, 0, ?, ?, ?, ?, 'manual', NULL, ?, '[]', ?)
-                """,
-                (
-                    seed["id"],
-                    DEMO_USER_ID,
-                    seed["code"],
-                    seed["name"],
-                    DEMO_SEMESTER_LABEL,
-                    seed["credits"],
-                    grade["numericScore"],
-                    grade["letterGrade"],
-                    grade["gradePoint"],
-                    rubric_json,
-                    now - offset * 1000,
-                ),
-            )
 
-    assignment_count_row = conn.execute(
-        "SELECT COUNT(*) AS cnt FROM assignments WHERE owner_id = ?",
-        (DEMO_USER_ID,),
-    ).fetchone()
-    if assignment_count_row is None or int(assignment_count_row["cnt"]) == 0:
-        idx = 0
-        for seed in _DEMO_COURSES:
-            for title, due_at in seed["assignments"]:
-                idx += 1
-                conn.execute(
-                    """
-                    INSERT INTO assignments (
-                        id, owner_id, course_id, course_name, title, due_at, status,
-                        source, lms_assignment_id, lms_url, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 'done', 'manual', NULL, NULL, ?)
-                    """,
-                    (
-                        f"demo-sem1-asgn-{idx:02d}",
-                        DEMO_USER_ID,
-                        seed["id"],
-                        seed["name"],
-                        title,
-                        due_at,
-                        now - idx * 1000,
-                    ),
-                )
+    total_courses = int(course_stats["total_cnt"]) if course_stats is not None else 0
+    v2_courses = int(course_stats["v2_cnt"]) if course_stats is not None else 0
+    needs_reseed = total_courses == 0 or v2_courses != len(_DEMO_COURSES)
+
+    if needs_reseed:
+        conn.execute("DELETE FROM assignments WHERE owner_id = ?", (DEMO_USER_ID,))
+        conn.execute("DELETE FROM courses WHERE owner_id = ?", (DEMO_USER_ID,))
+        _insert_demo_courses(conn, now)
+        _insert_demo_assignments(conn, now)
+    else:
+        assignment_count_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM assignments WHERE owner_id = ?",
+            (DEMO_USER_ID,),
+        ).fetchone()
+        if assignment_count_row is None or int(assignment_count_row["cnt"]) == 0:
+            _insert_demo_assignments(conn, now)
 
     row = conn.execute(
         "SELECT * FROM users WHERE id = ? LIMIT 1",

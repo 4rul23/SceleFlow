@@ -23,7 +23,11 @@ import { CourseDetailPanel } from "@/components/curriculum/CourseDetailPanel";
 import { CurriculumCard } from "@/components/curriculum/CurriculumCard";
 import { CurriculumGraphCanvas } from "@/components/curriculum/CurriculumGraphCanvas";
 import { DEMO_SEMESTER1_COURSES } from "@/data/demo-semester1";
-import { api } from "@/lib/api";
+import {
+  api,
+  type CurriculumPlanResponse,
+  type SaveCurriculumPlanInput,
+} from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/curriculum")({
@@ -40,6 +44,7 @@ type StatusFilter =
 type CanvasViewMode = "graph" | "list";
 
 interface StoredCurriculumPlan {
+  currentSemester: number | null;
   manualCompletedIds: string[];
   plannedSodokIds: string[];
   deferredCompulsoryIds: string[];
@@ -52,7 +57,6 @@ interface SvgEdge {
   d: string;
 }
 
-const STORAGE_PREFIX = "sceleflow_curriculum_v1";
 const SEMESTER_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 const FILTER_TABS: ReadonlyArray<{
@@ -66,64 +70,24 @@ const FILTER_TABS: ReadonlyArray<{
   { key: "locked", label: "Terkunci" },
 ];
 
-function getStorageKey(
-  username: string | null,
-  program: FasilkomProgramKey
-): string {
-  return `${STORAGE_PREFIX}:${username ?? "demo"}:${program}`;
+function createEmptyPlan(): StoredCurriculumPlan {
+  return {
+    currentSemester: null,
+    manualCompletedIds: [],
+    plannedSodokIds: [],
+    deferredCompulsoryIds: [],
+  };
 }
 
-function readStoredPlan(storageKey: string): StoredCurriculumPlan {
-  if (typeof window === "undefined") {
-    return {
-      manualCompletedIds: [],
-      plannedSodokIds: [],
-      deferredCompulsoryIds: [],
-    };
-  }
-  try {
-    const raw = window.localStorage.getItem(storageKey);
-    if (!raw) {
-      return {
-        manualCompletedIds: [],
-        plannedSodokIds: [],
-        deferredCompulsoryIds: [],
-      };
-    }
-    const parsed = JSON.parse(raw) as Partial<StoredCurriculumPlan> | null;
-    return {
-      manualCompletedIds: Array.isArray(parsed?.manualCompletedIds)
-        ? parsed.manualCompletedIds.filter(
-            (id): id is string => typeof id === "string"
-          )
-        : [],
-      plannedSodokIds: Array.isArray(parsed?.plannedSodokIds)
-        ? parsed.plannedSodokIds.filter(
-            (id): id is string => typeof id === "string"
-          )
-        : [],
-      deferredCompulsoryIds: Array.isArray(parsed?.deferredCompulsoryIds)
-        ? parsed.deferredCompulsoryIds.filter(
-            (id): id is string => typeof id === "string"
-          )
-        : [],
-    };
-  } catch {
-    return {
-      manualCompletedIds: [],
-      plannedSodokIds: [],
-      deferredCompulsoryIds: [],
-    };
-  }
-}
-
-function writeStoredPlan(storageKey: string, plan: StoredCurriculumPlan) {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(storageKey, JSON.stringify(plan));
-  } catch {
-    // Abaikan jika localStorage tidak tersedia atau penuh
-  }
+function createEmptyGuestPlans(): Record<
+  FasilkomProgramKey,
+  StoredCurriculumPlan
+> {
+  return {
+    ilkom: createEmptyPlan(),
+    si: createEmptyPlan(),
+    ai: createEmptyPlan(),
+  };
 }
 
 function inferDefaultSemester(courses: ReadonlyArray<Course>): number {
@@ -219,22 +183,22 @@ function CurriculumPage() {
 
   const [programOverride, setProgramOverride] =
     useState<FasilkomProgramKey | null>(null);
-  const [semesterOverride, setSemesterOverride] = useState<number | null>(null);
 
   const programKey = programOverride ?? detectedProgram;
-  const currentSemester = semesterOverride ?? inferredSemester;
-  const storageKey = getStorageKey(authUser?.username ?? null, programKey);
+  const planScopeKey = `${authUser?.id ?? "guest"}:${programKey}`;
 
-  const [manualCompletedIds, setManualCompletedIds] = useState<Set<string>>(
-    () => new Set(readStoredPlan(storageKey).manualCompletedIds)
-  );
-  const [plannedSodokIds, setPlannedSodokIds] = useState<Set<string>>(
-    () => new Set(readStoredPlan(storageKey).plannedSodokIds)
-  );
-  const [deferredCompulsoryIds, setDeferredCompulsoryIds] = useState<
-    Set<string>
-  >(() => new Set(readStoredPlan(storageKey).deferredCompulsoryIds));
-  const hydratedKeyRef = useRef<string>(storageKey);
+  const planQuery = useQuery({
+    queryKey: ["curriculum-plan", authUser?.id ?? "guest", programKey],
+    queryFn: () => api.curriculum.getPlan(programKey),
+    enabled: Boolean(authUser),
+    staleTime: 30_000,
+  });
+
+  const [guestPlans, setGuestPlans] = useState<
+    Record<FasilkomProgramKey, StoredCurriculumPlan>
+  >(() => createEmptyGuestPlans());
+
+  const hydratedScopeRef = useRef<string>(planScopeKey);
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [viewMode, setViewMode] = useState<CanvasViewMode>("graph");
@@ -255,18 +219,93 @@ function CurriculumPage() {
   } | null>(null);
   const [singleAddError, setSingleAddError] = useState<string | null>(null);
 
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const latestMutationSeqRef = useRef<Map<string, number>>(new Map());
+
+  const savePlanMutation = useMutation({
+    mutationFn: (payload: {
+      userId: string;
+      seq: number;
+      input: SaveCurriculumPlanInput;
+    }) => {
+      const nextRun = saveQueueRef.current.then(() =>
+        api.curriculum.savePlan(payload.input)
+      );
+      saveQueueRef.current = nextRun.then(
+        () => undefined,
+        () => undefined
+      );
+      return nextRun;
+    },
+    onSuccess: (saved, payload) => {
+      const scope = `${payload.userId}:${payload.input.programKey}`;
+      if (latestMutationSeqRef.current.get(scope) !== payload.seq) {
+        return;
+      }
+      queryClient.setQueryData<CurriculumPlanResponse>(
+        ["curriculum-plan", payload.userId, payload.input.programKey],
+        saved
+      );
+    },
+    onError: (error, payload) => {
+      const scope = `${payload.userId}:${payload.input.programKey}`;
+      if (latestMutationSeqRef.current.get(scope) !== payload.seq) {
+        return;
+      }
+      void queryClient.invalidateQueries({
+        queryKey: ["curriculum-plan", payload.userId, payload.input.programKey],
+      });
+      setFeedbackMessage({
+        tone: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Gagal menyimpan rencana kurikulum ke server.",
+      });
+    },
+  });
+
+  const { mutate: mutateCurriculumPlan } = savePlanMutation;
+
+  const activePlan = useMemo<StoredCurriculumPlan>(() => {
+    if (!authUser) {
+      return guestPlans[programKey] ?? createEmptyPlan();
+    }
+    if (!planQuery.data) {
+      return createEmptyPlan();
+    }
+    return {
+      currentSemester: planQuery.data.currentSemester,
+      manualCompletedIds: planQuery.data.manualCompletedIds,
+      plannedSodokIds: planQuery.data.plannedSodokIds,
+      deferredCompulsoryIds: planQuery.data.deferredCompulsoryIds,
+    };
+  }, [authUser, guestPlans, planQuery.data, programKey]);
+
+  const currentSemesterOverride = activePlan.currentSemester;
+  const currentSemester = currentSemesterOverride ?? inferredSemester;
+
+  const manualCompletedIds = useMemo(
+    () => new Set(activePlan.manualCompletedIds),
+    [activePlan.manualCompletedIds]
+  );
+  const plannedSodokIds = useMemo(
+    () => new Set(activePlan.plannedSodokIds),
+    [activePlan.plannedSodokIds]
+  );
+  const deferredCompulsoryIds = useMemo(
+    () => new Set(activePlan.deferredCompulsoryIds),
+    [activePlan.deferredCompulsoryIds]
+  );
+
   useEffect(() => {
-    if (hydratedKeyRef.current === storageKey) return;
-    hydratedKeyRef.current = storageKey;
-    const stored = readStoredPlan(storageKey);
-    setManualCompletedIds(new Set(stored.manualCompletedIds));
-    setPlannedSodokIds(new Set(stored.plannedSodokIds));
-    setDeferredCompulsoryIds(new Set(stored.deferredCompulsoryIds));
+    if (hydratedScopeRef.current === planScopeKey) return;
+    hydratedScopeRef.current = planScopeKey;
     setSelectedCourseId(null);
     setHoveredCourseId(null);
     setMobileDetailOpen(false);
     setFocusRequest(null);
-  }, [storageKey]);
+  }, [planScopeKey]);
 
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
   const cardElementsRef = useRef<Map<string, HTMLElement>>(new Map());
@@ -439,95 +478,146 @@ function CurriculumPage() {
     [evaluation.items]
   );
 
-  const persistSets = useCallback(
-    (
-      nextManual: Set<string>,
-      nextPlanned: Set<string>,
-      nextDeferred: Set<string>
-    ) => {
-      writeStoredPlan(storageKey, {
-        manualCompletedIds: Array.from(nextManual),
-        plannedSodokIds: Array.from(nextPlanned),
-        deferredCompulsoryIds: Array.from(nextDeferred),
+  const updatePlan = useCallback(
+    (updater: (current: StoredCurriculumPlan) => StoredCurriculumPlan) => {
+      if (!authUser) {
+        setGuestPlans((prev) => {
+          const current = prev[programKey] ?? createEmptyPlan();
+          const next = updater(current);
+          if (next === current) return prev;
+          return { ...prev, [programKey]: next };
+        });
+        return;
+      }
+
+      const userId = authUser.id;
+      const queryKey = ["curriculum-plan", userId, programKey] as const;
+      const cached = queryClient.getQueryData<CurriculumPlanResponse>(queryKey);
+      const current: StoredCurriculumPlan = cached
+        ? {
+            currentSemester: cached.currentSemester,
+            manualCompletedIds: cached.manualCompletedIds,
+            plannedSodokIds: cached.plannedSodokIds,
+            deferredCompulsoryIds: cached.deferredCompulsoryIds,
+          }
+        : createEmptyPlan();
+
+      const next = updater(current);
+      if (next === current) return;
+
+      const scope = `${userId}:${programKey}`;
+      const nextSeq = (latestMutationSeqRef.current.get(scope) ?? 0) + 1;
+      latestMutationSeqRef.current.set(scope, nextSeq);
+
+      void queryClient.cancelQueries({ queryKey, exact: true });
+      queryClient.setQueryData<CurriculumPlanResponse>(queryKey, {
+        programKey,
+        currentSemester: next.currentSemester,
+        manualCompletedIds: next.manualCompletedIds,
+        plannedSodokIds: next.plannedSodokIds,
+        deferredCompulsoryIds: next.deferredCompulsoryIds,
+        updatedAt: cached?.updatedAt ?? Date.now(),
+      });
+
+      mutateCurriculumPlan({
+        userId,
+        seq: nextSeq,
+        input: {
+          programKey,
+          currentSemester: next.currentSemester,
+          manualCompletedIds: next.manualCompletedIds,
+          plannedSodokIds: next.plannedSodokIds,
+          deferredCompulsoryIds: next.deferredCompulsoryIds,
+        },
       });
     },
-    [storageKey]
+    [authUser, mutateCurriculumPlan, programKey, queryClient]
   );
 
   const handleToggleManualComplete = useCallback(
     (courseId: string) => {
-      setManualCompletedIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(courseId)) {
-          next.delete(courseId);
+      updatePlan((current) => {
+        const nextManual = new Set(current.manualCompletedIds);
+        const nextPlanned = new Set(current.plannedSodokIds);
+        if (nextManual.has(courseId)) {
+          nextManual.delete(courseId);
         } else {
-          next.add(courseId);
-        }
-        setPlannedSodokIds((prevPlanned) => {
-          if (!next.has(courseId) || !prevPlanned.has(courseId)) {
-            persistSets(next, prevPlanned, deferredCompulsoryIds);
-            return prevPlanned;
-          }
-          const nextPlanned = new Set(prevPlanned);
+          nextManual.add(courseId);
           nextPlanned.delete(courseId);
-          persistSets(next, nextPlanned, deferredCompulsoryIds);
-          return nextPlanned;
-        });
-        return next;
+        }
+        return {
+          ...current,
+          manualCompletedIds: Array.from(nextManual),
+          plannedSodokIds: Array.from(nextPlanned),
+        };
       });
     },
-    [deferredCompulsoryIds, persistSets]
+    [updatePlan]
   );
 
   const handleTogglePlanSodok = useCallback(
     (courseId: string) => {
-      setPlannedSodokIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(courseId)) {
-          next.delete(courseId);
+      updatePlan((current) => {
+        const nextPlanned = new Set(current.plannedSodokIds);
+        if (nextPlanned.has(courseId)) {
+          nextPlanned.delete(courseId);
         } else {
-          next.add(courseId);
+          nextPlanned.add(courseId);
         }
-        persistSets(manualCompletedIds, next, deferredCompulsoryIds);
-        return next;
+        return {
+          ...current,
+          plannedSodokIds: Array.from(nextPlanned),
+        };
       });
     },
-    [deferredCompulsoryIds, manualCompletedIds, persistSets]
+    [updatePlan]
   );
 
   const handleToggleDeferCompulsory = useCallback(
     (courseId: string) => {
-      setDeferredCompulsoryIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(courseId)) {
-          next.delete(courseId);
+      updatePlan((current) => {
+        const nextDeferred = new Set(current.deferredCompulsoryIds);
+        if (nextDeferred.has(courseId)) {
+          nextDeferred.delete(courseId);
         } else {
-          next.add(courseId);
+          nextDeferred.add(courseId);
         }
-        persistSets(manualCompletedIds, plannedSodokIds, next);
-        return next;
+        return {
+          ...current,
+          deferredCompulsoryIds: Array.from(nextDeferred),
+        };
       });
     },
-    [manualCompletedIds, persistSets, plannedSodokIds]
+    [updatePlan]
+  );
+
+  const handleSemesterChange = useCallback(
+    (nextSemester: number) => {
+      updatePlan((current) => ({
+        ...current,
+        currentSemester: nextSemester,
+      }));
+    },
+    [updatePlan]
   );
 
   const handleClearPlanned = useCallback(() => {
-    const empty = new Set<string>();
-    setPlannedSodokIds(empty);
-    persistSets(manualCompletedIds, empty, deferredCompulsoryIds);
-  }, [deferredCompulsoryIds, manualCompletedIds, persistSets]);
+    updatePlan((current) => {
+      if (current.plannedSodokIds.length === 0) return current;
+      return {
+        ...current,
+        plannedSodokIds: [],
+      };
+    });
+  }, [updatePlan]);
 
   const handleResetPlan = useCallback(() => {
-    const empty = new Set<string>();
-    setManualCompletedIds(empty);
-    setPlannedSodokIds(empty);
-    setDeferredCompulsoryIds(empty);
-    persistSets(empty, empty, empty);
+    updatePlan(() => createEmptyPlan());
     setFeedbackMessage({
       tone: "info",
-      text: "Rencana lokal dan penandaan selesai manual telah direset.",
+      text: "Rencana studi dan penandaan selesai manual telah direset.",
     });
-  }, [persistSets]);
+  }, [updatePlan]);
 
   const addSingleMutation = useMutation({
     mutationFn: async ({
@@ -554,12 +644,14 @@ function CurriculumPage() {
     },
     onSuccess: async (_data, variables) => {
       const courseId = variables.item.course.id;
-      setPlannedSodokIds((prev) => {
-        if (!prev.has(courseId)) return prev;
-        const next = new Set(prev);
-        next.delete(courseId);
-        persistSets(manualCompletedIds, next, deferredCompulsoryIds);
-        return next;
+      updatePlan((current) => {
+        if (!current.plannedSodokIds.includes(courseId)) return current;
+        return {
+          ...current,
+          plannedSodokIds: current.plannedSodokIds.filter(
+            (id) => id !== courseId
+          ),
+        };
       });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["courses"] }),
@@ -597,13 +689,18 @@ function CurriculumPage() {
       return addedIds;
     },
     onSuccess: async (addedIds) => {
-      setPlannedSodokIds((prev) => {
-        const next = new Set(prev);
-        for (const id of addedIds) {
-          next.delete(id);
+      const addedSet = new Set(addedIds);
+      updatePlan((current) => {
+        const filtered = current.plannedSodokIds.filter(
+          (id) => !addedSet.has(id)
+        );
+        if (filtered.length === current.plannedSodokIds.length) {
+          return current;
         }
-        persistSets(manualCompletedIds, next, deferredCompulsoryIds);
-        return next;
+        return {
+          ...current,
+          plannedSodokIds: filtered,
+        };
       });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["courses"] }),
@@ -766,7 +863,8 @@ function CurriculumPage() {
   const hasLocalEdits =
     manualCompletedIds.size > 0 ||
     plannedSodokIds.size > 0 ||
-    deferredCompulsoryIds.size > 0;
+    deferredCompulsoryIds.size > 0 ||
+    currentSemesterOverride !== null;
   const progressPercent = Math.min(
     100,
     Math.round(
@@ -1195,7 +1293,7 @@ function CurriculumPage() {
               id="curriculum-semester-select"
               aria-label="Semester saat ini"
               value={currentSemester}
-              onChange={(e) => setSemesterOverride(Number(e.target.value))}
+              onChange={(e) => handleSemesterChange(Number(e.target.value))}
               className="cursor-pointer bg-transparent font-semibold text-[var(--text)] focus:outline-none"
             >
               {SEMESTER_NUMBERS.map((sem) => (
