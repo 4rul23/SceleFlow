@@ -294,7 +294,6 @@ Akun demo memakai profil mahasiswa **S1 Ilmu Komputer** yang sudah menyelesaikan
 
 - [@4rul23](https://github.com/4rul23)
 - [@farrellathm](https://github.com/farrellathm)
-- [@kevlarson01-sketch](https://github.com/kevlarson01-sketch)
 
 ### Referensi
 
