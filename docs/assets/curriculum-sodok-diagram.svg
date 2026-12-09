@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 600" width="1400" height="600">
+  <defs>
+    <marker id="arr-end" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#111111" />
+    </marker>
+  </defs>
+
+  <style>
+    .title { font-family: "Segoe UI", Arial, sans-serif; font-size: 22px; font-weight: 700; fill: #111111; }
+    .sub { font-family: "Segoe UI", Arial, sans-serif; font-size: 16px; font-weight: 400; fill: #333333; }
+    .lbl { font-family: "Segoe UI", Arial, sans-serif; font-size: 14.5px; font-weight: 600; fill: #111111; }
+  </style>
+
+  <!-- Pure White Canvas -->
+  <rect width="1400" height="600" fill="#FFFFFF" />
+
+  <!-- Left: Data Kurikulum & User -->
+  <rect x="60" y="220" width="300" height="160" rx="10" fill="#FFFFFF" stroke="#111111" stroke-width="2" />
+  <text x="210" y="274" text-anchor="middle" class="title">Data Kurikulum &amp; User</text>
+  <text x="210" y="310" text-anchor="middle" class="sub">Katalog 3 Prodi (176 Matkul)</text>
+  <text x="210" y="338" text-anchor="middle" class="sub">Status Lulus &amp; Nilai Akun</text>
+
+  <!-- Center: Curriculum Evaluator -->
+  <rect x="500" y="195" width="340" height="210" rx="10" fill="#FFFFFF" stroke="#111111" stroke-width="2" />
+  <text x="670" y="254" text-anchor="middle" class="title">Curriculum Evaluator</text>
+  <text x="670" y="294" text-anchor="middle" class="sub">Prasyarat Min. C &amp; Soft Prereq</text>
+  <text x="670" y="324" text-anchor="middle" class="sub">Gasal/Genap &amp; Blokir Sem 6+</text>
+  <text x="670" y="354" text-anchor="middle" class="sub">Batas Wajib + Sodok &lt;= SKS</text>
+
+  <!-- Right Top: Kanvas Peta Graf (DAG) -->
+  <rect x="1040" y="70" width="300" height="160" rx="10" fill="#FFFFFF" stroke="#111111" stroke-width="2" />
+  <text x="1190" y="124" text-anchor="middle" class="title">Kanvas Peta Graf (DAG)</text>
+  <text x="1190" y="160" text-anchor="middle" class="sub">8 Semester + Matkul Pilihan</text>
+  <text x="1190" y="188" text-anchor="middle" class="sub">Sorotan Prasyarat Interaktif</text>
+
+  <!-- Right Bottom: Simpan Rencana (SQLite) -->
+  <rect x="1040" y="370" width="300" height="160" rx="10" fill="#FFFFFF" stroke="#111111" stroke-width="2" />
+  <text x="1190" y="424" text-anchor="middle" class="title">Simpan Rencana (SQLite)</text>
+  <text x="1190" y="460" text-anchor="middle" class="sub">PUT /api/curriculum/plan</text>
+  <text x="1190" y="488" text-anchor="middle" class="sub">Lulus Manual, Sodok &amp; Tunda</text>
+
+  <!-- Arrow: Data Kurikulum & User -> Curriculum Evaluator -->
+  <line x1="360" y1="300" x2="492" y2="300" stroke="#111111" stroke-width="2" marker-end="url(#arr-end)" />
+  <text x="426" y="282" text-anchor="middle" class="lbl">Input Graf</text>
+
+  <!-- Arrow: Curriculum Evaluator -> Kanvas Peta Graf (DAG) -->
+  <path d="M 840 255 L 940 255 L 940 150 L 1032 150" fill="none" stroke="#111111" stroke-width="2" marker-end="url(#arr-end)" />
+  <rect x="888" y="186" width="104" height="28" fill="#FFFFFF" />
+  <text x="940" y="205" text-anchor="middle" class="lbl">Status Node</text>
+
+  <!-- Arrow: Curriculum Evaluator -> Simpan Rencana (SQLite) -->
+  <path d="M 840 345 L 940 345 L 940 450 L 1032 450" fill="none" stroke="#111111" stroke-width="2" marker-end="url(#arr-end)" />
+  <rect x="888" y="382" width="104" height="28" fill="#FFFFFF" />
+  <text x="940" y="401" text-anchor="middle" class="lbl">Simpan Plan</text>
+</svg>

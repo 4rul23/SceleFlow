@@ -5,10 +5,12 @@ import {
   FASILKOM_CURRICULUM,
   getDependencyGraphForCourse,
   getMaxSksFromIps,
+  LETTER_GRADES,
   type Course,
   type CurriculumProgramCatalog,
   type EvaluatedCurriculumCourse,
   type FasilkomProgramKey,
+  type LetterGrade,
 } from "@ddp/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -722,6 +724,61 @@ function CurriculumPage() {
     },
   });
 
+  // EPT (Semester 1 only): not a regular course — tracked as done/not-done
+  // with a direct letter grade, no numeric score.
+  const eptRecord = useMemo(
+    () =>
+      accountCourses.find(
+        (course) =>
+          course.code === "EPT" ||
+          course.code === "UIGE600003" ||
+          course.name === "EPT (English Proficiency Test)"
+      ) ?? null,
+    [accountCourses]
+  );
+  const [previewEptLetter, setPreviewEptLetter] = useState<LetterGrade | "">(
+    "A"
+  );
+  const eptGradeMutation = useMutation({
+    mutationFn: async (letter: LetterGrade | null) => {
+      if (!authUser) return null;
+      if (eptRecord) {
+        return api.courses.update(eptRecord.id, {
+          letterGrade: letter,
+          numericScore: null,
+        });
+      }
+      if (!letter) return null;
+      return api.courses.create({
+        code: "EPT",
+        name: "EPT (English Proficiency Test)",
+        semester: 1,
+        semesterLabel: null,
+        isCurrentSemester: false,
+        credits: 2,
+        numericScore: null,
+        letterGrade: letter,
+      });
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["courses"] });
+    },
+    onError: (error) => {
+      setFeedbackMessage({
+        tone: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Status EPT gagal disimpan.",
+      });
+    },
+  });
+  const eptLetter: LetterGrade | null = authUser
+    ? (eptRecord?.letterGrade ?? null)
+    : previewEptLetter === ""
+      ? null
+      : previewEptLetter;
+
   const handleBulkAddToAccount = useCallback(() => {
     if (plannedSodokItems.length === 0) return;
     if (!authUser) {
@@ -1253,7 +1310,9 @@ function CurriculumPage() {
           </h1>
           <p className="max-w-[65ch] text-[14px] text-[var(--text-muted)]">
             Pantau prasyarat, progres {summary.targetCredits} SKS{" "}
-            {authUser ? `akun ${authUser.username}` : "mode demo Sem 1"}, dan
+            {authUser
+              ? `akun ${authUser.username}`
+              : `mode demo Sem ${currentSemester}`}, dan
             rencana sodok semester depan.
           </p>
         </div>
@@ -1309,6 +1368,50 @@ function CurriculumPage() {
           </div>
         </div>
       </header>
+
+      {currentSemester === 1 ? (
+        <section
+          aria-label="Status EPT Semester 1"
+          className="card-studio flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+        >
+          <div>
+            <p className="text-[14px] font-semibold text-[var(--text)]">
+              EPT (English Proficiency Test) — Semester 1
+            </p>
+            <p className="mt-0.5 text-[13px] text-[var(--text-muted)]">
+              {eptLetter
+                ? `Sudah selesai · Huruf ${eptLetter} (langsung, tanpa skor numerik)`
+                : "Belum selesai — tandai huruf mutunya kalau tes EPT sudah dikerjakan."}
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 text-[13px] font-medium text-[var(--text-muted)]">
+            Status EPT
+            <select
+              aria-label="Huruf mutu EPT (langsung, tanpa skor numerik)"
+              value={eptLetter ?? ""}
+              disabled={eptGradeMutation.isPending}
+              onChange={(event) => {
+                const nextLetter = event.target.value
+                  ? (event.target.value as LetterGrade)
+                  : null;
+                if (!authUser) {
+                  setPreviewEptLetter(nextLetter ?? "");
+                  return;
+                }
+                eptGradeMutation.mutate(nextLetter);
+              }}
+              className="min-h-[38px] cursor-pointer rounded-full border border-[var(--border)] bg-[var(--bg)] px-3 py-1 text-[13px] font-medium text-[var(--text)] transition-[border-color] duration-150 focus:border-[var(--brand-primary)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-none"
+            >
+              <option value="">Belum selesai</option>
+              {LETTER_GRADES.map((grade) => (
+                <option key={grade} value={grade}>
+                  {grade}
+                </option>
+              ))}
+            </select>
+          </label>
+        </section>
+      ) : null}
 
       {/* Flat Hairline-Divided Summary Strip */}
       <section

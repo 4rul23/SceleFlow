@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import Request
 
-from app.services.gpa import resolve_course_grade
+from app.services.gpa import GRADE_SCALE, resolve_course_grade
 from app.services.rubric import evaluate_course_rubric, validate_course_rubric
 from app.services.sso_ui import SSO_SESSION_COOKIE_NAME
 
@@ -21,7 +21,7 @@ DEMO_NPM = "2506000001"
 DEMO_FACULTY = "Fakultas Ilmu Komputer"
 DEMO_STUDY_PROGRAM = "S1 Ilmu Komputer"
 DEMO_SEMESTER_LABEL = "Gasal 2025/2026"
-DEMO_SEED_VERSION = "demo-v2"
+DEMO_SEED_VERSION = "demo-v4"
 
 _DEMO_COURSES: tuple[dict[str, Any], ...] = (
     {
@@ -437,72 +437,17 @@ _DEMO_COURSES: tuple[dict[str, Any], ...] = (
         ),
     },
     {
-        "id": "demo-sem1-bing",
-        "code": "UIGE600003",
-        "name": "MPK Bahasa Inggris",
+        # EPT replaces MPK Bahasa Inggris: not a regular course, 2 SKS,
+        # no rubric/numeric scores — done/not-done with a direct letter grade.
+        "id": "demo-sem1-ept",
+        "code": "EPT",
+        "name": "EPT (English Proficiency Test)",
         "credits": 2,
-        "template_key": "bing",
-        "components": (
-            {
-                "id": "bing-tugas",
-                "name": "Tugas & Esai",
-                "category": "tugas",
-                "weight": 25,
-                "frequencyNote": "4x",
-                "item_module": "assign",
-                "items": (
-                    ("Academic Reading 1", 84.0),
-                    ("Academic Reading 2", 86.0),
-                    ("Kuis 1", 82.0),
-                    ("Kuis 2", 84.0),
-                ),
-            },
-            {
-                "id": "bing-presentasi",
-                "name": "Presentasi Kelompok",
-                "category": "kelompok",
-                "weight": 20,
-                "frequencyNote": "2x",
-                "item_module": "assign",
-                "items": (
-                    ("Outline Presentasi", 82.0),
-                    ("Presentasi Kelompok", 86.0),
-                ),
-            },
-            {
-                "id": "bing-uts",
-                "name": "UTS",
-                "category": "uts",
-                "weight": 25,
-                "frequencyNote": "1x",
-                "item_module": "quiz",
-                "items": (("UTS", 81.0),),
-            },
-            {
-                "id": "bing-uas",
-                "name": "UAS",
-                "category": "uas",
-                "weight": 25,
-                "frequencyNote": "1x",
-                "item_module": "quiz",
-                "items": (("UAS", 82.0),),
-            },
-            {
-                "id": "bing-keaktifan",
-                "name": "Keaktifan",
-                "category": "partisipasi",
-                "weight": 5,
-                "frequencyNote": "1x",
-                "item_module": "attendance",
-                "items": (("Keaktifan Kelas & Diskusi", 88.0),),
-            },
-        ),
-        "assignments": (
-            ("Academic Reading 1 - 2 & Presentasi Kelompok", "2025-11-21T23:59:00Z"),
-            ("Kuis 1 MPK Bahasa Inggris (Academic Vocabulary)", "2025-10-05T10:00:00Z"),
-            ("UTS Bahasa Inggris", "2025-10-19T10:00:00Z"),
-            ("UAS Bahasa Inggris", "2025-12-09T10:00:00Z"),
-        ),
+        "template_key": "ept",
+        "is_ept": True,
+        "letter_grade": "A-",
+        "components": (),
+        "assignments": (),
     },
 )
 
@@ -567,11 +512,38 @@ def _build_demo_rubric_and_grade_items(
 
 def _insert_demo_courses(conn: sqlite3.Connection, now: int) -> None:
     for offset, seed in enumerate(_DEMO_COURSES):
+        lms_course_id = f"{DEMO_SEED_VERSION}:{seed['id']}"
+        if seed.get("is_ept"):
+            # EPT: direct letter grade only — no rubric, no numeric score.
+            letter_grade = str(seed.get("letter_grade") or "")
+            conn.execute(
+                """
+                INSERT INTO courses (
+                    id, owner_id, code, name, semester, semester_label,
+                    is_current_semester, is_excluded, credits,
+                    numeric_score, letter_grade, grade_point,
+                    source, lms_course_id, rubric_json,
+                    lms_grade_items_json, updated_at
+                ) VALUES (?, ?, ?, ?, 1, ?, 0, 0, ?, NULL, ?, ?, 'manual', ?, NULL, '[]', ?)
+                """,
+                (
+                    seed["id"],
+                    DEMO_USER_ID,
+                    seed["code"],
+                    seed["name"],
+                    DEMO_SEMESTER_LABEL,
+                    seed["credits"],
+                    letter_grade or None,
+                    GRADE_SCALE.get(letter_grade) if letter_grade else None,
+                    lms_course_id,
+                    now - offset * 1000,
+                ),
+            )
+            continue
         rubric_dict, lms_grade_items = _build_demo_rubric_and_grade_items(seed)
         validated_rubric = validate_course_rubric(rubric_dict)
         evaluated = evaluate_course_rubric(validated_rubric)
         grade = resolve_course_grade(numeric_score=evaluated["effectiveScore"])
-        lms_course_id = f"{DEMO_SEED_VERSION}:{seed['id']}"
 
         conn.execute(
             """
@@ -656,7 +628,7 @@ def resolve_active_demo_owner(request: Request) -> str | None:
 def ensure_demo_account_seeded(
     conn: sqlite3.Connection, now: int
 ) -> sqlite3.Row:
-    """Ensure the isolated Semester 1 Ilkom demo user, 6 demo-v2 courses (IP 3.73), and 24 done assignments exist."""
+    """Ensure the isolated Semester 1 Ilkom demo user, 5 courses + EPT (18 SKS), and 20 done assignments exist."""
     existing_user = conn.execute(
         "SELECT id FROM users WHERE id = ? LIMIT 1",
         (DEMO_USER_ID,),

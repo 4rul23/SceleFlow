@@ -715,8 +715,16 @@ function GpaPage() {
     (availableSemesters[availableSemesters.length - 1] ?? 0) + 1;
 
   const scopedCourses = useMemo(() => {
-    if (selectedSemesterNumber === null) return courses;
-    return courses.filter((course) => course.semester === selectedSemesterNumber);
+    // EPT (incl. legacy MPK Bahasa Inggris records) is not a regular course:
+    // it is tracked as a Semester-1 done/not-done status on /curriculum,
+    // with a direct letter grade and no numeric score.
+    const visibleCourses = courses.filter(
+      (course) => course.code !== "EPT" && course.code !== "UIGE600003"
+    );
+    if (selectedSemesterNumber === null) return visibleCourses;
+    return visibleCourses.filter(
+      (course) => course.semester === selectedSemesterNumber
+    );
   }, [courses, selectedSemesterNumber]);
 
   const cumulativeSummary = useMemo(() => calculateGpa(courses), [courses]);
@@ -1555,7 +1563,7 @@ function GpaPage() {
                 </h2>
                 <p className="mt-1.5 max-w-md text-[14px] leading-relaxed text-[var(--text-muted)]">
                   {isPreview
-                    ? "Semua mata kuliah simulasi dihapus. Reset demo untuk memuat ulang Semester 1, atau tambah mata kuliah baru."
+                    ? "Semua mata kuliah simulasi dihapus. Reset demo untuk memuat ulang Sem 1–4, atau tambah mata kuliah baru."
                     : Boolean(authUser)
                       ? isSceleConnected
                         ? "SCELE terhubung, tetapi belum ada mata kuliah ditemukan pada sinkronisasi terakhir."

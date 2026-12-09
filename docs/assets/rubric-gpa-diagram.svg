@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 600" width="1400" height="600">
+  <defs>
+    <marker id="arr-end" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#111111" />
+    </marker>
+  </defs>
+
+  <style>
+    .title { font-family: "Segoe UI", Arial, sans-serif; font-size: 22px; font-weight: 700; fill: #111111; }
+    .sub { font-family: "Segoe UI", Arial, sans-serif; font-size: 16px; font-weight: 400; fill: #333333; }
+    .lbl { font-family: "Segoe UI", Arial, sans-serif; font-size: 14.5px; font-weight: 600; fill: #111111; }
+  </style>
+
+  <!-- Pure White Canvas -->
+  <rect width="1400" height="600" fill="#FFFFFF" />
+
+  <!-- Left: Data Nilai -->
+  <rect x="60" y="220" width="300" height="160" rx="10" fill="#FFFFFF" stroke="#111111" stroke-width="2" />
+  <text x="210" y="274" text-anchor="middle" class="title">Data Nilai</text>
+  <text x="210" y="310" text-anchor="middle" class="sub">Item SCELE / Input Manual</text>
+  <text x="210" y="338" text-anchor="middle" class="sub">Kuis, Lab, Keaktifan, UTS, UAS</text>
+
+  <!-- Center: Engine Rubrik & IPK -->
+  <rect x="500" y="205" width="340" height="190" rx="10" fill="#FFFFFF" stroke="#111111" stroke-width="2" />
+  <text x="670" y="268" text-anchor="middle" class="title">Engine Rubrik &amp; IPK</text>
+  <text x="670" y="306" text-anchor="middle" class="sub">rubric.py · gpa.py</text>
+  <text x="670" y="336" text-anchor="middle" class="sub">Bobot BRP &amp; Skala Mutu UI</text>
+
+  <!-- Right Top: Proyeksi Nilai Matkul -->
+  <rect x="1040" y="70" width="300" height="160" rx="10" fill="#FFFFFF" stroke="#111111" stroke-width="2" />
+  <text x="1190" y="124" text-anchor="middle" class="title">Proyeksi Nilai Matkul</text>
+  <text x="1190" y="160" text-anchor="middle" class="sub">Projected / Accumulated / Manual</text>
+  <text x="1190" y="188" text-anchor="middle" class="sub">Konversi Huruf Mutu (A - E)</text>
+
+  <!-- Right Bottom: Prediksi Target IPK -->
+  <rect x="1040" y="370" width="300" height="160" rx="10" fill="#FFFFFF" stroke="#111111" stroke-width="2" />
+  <text x="1190" y="424" text-anchor="middle" class="title">Prediksi Target IPK</text>
+  <text x="1190" y="460" text-anchor="middle" class="sub">IPS &amp; IPK Skala 4.00</text>
+  <text x="1190" y="488" text-anchor="middle" class="sub">Target IPS Semester Depan</text>
+
+  <!-- Arrow: Data Nilai -> Engine Rubrik & IPK -->
+  <line x1="360" y1="300" x2="492" y2="300" stroke="#111111" stroke-width="2" marker-end="url(#arr-end)" />
+  <text x="426" y="282" text-anchor="middle" class="lbl">Input Skor</text>
+
+  <!-- Arrow: Engine Rubrik & IPK -> Proyeksi Nilai Matkul -->
+  <path d="M 840 255 L 940 255 L 940 150 L 1032 150" fill="none" stroke="#111111" stroke-width="2" marker-end="url(#arr-end)" />
+  <rect x="890" y="186" width="100" height="28" fill="#FFFFFF" />
+  <text x="940" y="205" text-anchor="middle" class="lbl">Bobot BRP</text>
+
+  <!-- Arrow: Engine Rubrik & IPK -> Prediksi Target IPK -->
+  <path d="M 840 345 L 940 345 L 940 450 L 1032 450" fill="none" stroke="#111111" stroke-width="2" marker-end="url(#arr-end)" />
+  <rect x="884" y="382" width="112" height="28" fill="#FFFFFF" />
+  <text x="940" y="401" text-anchor="middle" class="lbl">Simulasi IPK</text>
+</svg>

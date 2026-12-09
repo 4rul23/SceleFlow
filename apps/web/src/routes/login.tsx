@@ -413,7 +413,7 @@ function LoginPage() {
             <p className="mt-2 text-center tabular-nums text-[13px] text-[var(--text-muted)]">
               <code className="font-semibold text-[var(--text)]">demo.ilkom</code>{" "}
               / <code className="font-semibold text-[var(--text)]">demo123</code>{" "}
-              · 6 matkul selesai · 18 SKS · IP 3.73
+              · 5 matkul + EPT selesai · 18 SKS · IP 3.73
             </p>
           </div>
         </section>

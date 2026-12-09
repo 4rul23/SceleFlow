@@ -4,11 +4,7 @@ import {
   type GpaSummary,
   type LetterGrade,
 } from "@ddp/shared";
-import {
-  DEMO_SEMESTER1_COURSES,
-  DEMO_SEMESTER1_SHORT_LABEL,
-  DEMO_SEMESTER1_TERM,
-} from "@/data/demo-semester1";
+import { DEMO_SEMESTER1_COURSES } from "@/data/demo-semester1";
 import type {
   MetricStripItem,
   ProgressRailSegment,
@@ -80,19 +76,27 @@ export const GRADUATION_TARGET_CREDITS = 144;
 export const TARGET_SEMESTERS = 8;
 
 const PREVIEW_COURSES: ReadonlyArray<AllTimeCourseRow> =
-  DEMO_SEMESTER1_COURSES.map((course) => ({
-    id: course.id,
-    code: course.code,
-    name: course.name,
-    semesterKey: "sem-1",
-    semesterNumber: course.semester,
-    semesterLabel: course.semesterLabel ?? DEMO_SEMESTER1_TERM,
-    credits: course.credits,
-    numericScore: course.numericScore,
-    letterGrade: course.letterGrade,
-    gradePoint: course.gradePoint,
-    gradeNote: course.assessmentSummary,
-  }));
+  DEMO_SEMESTER1_COURSES.map((course) => {
+    const semLabel =
+      course.semesterLabel && course.semesterLabel.trim().length > 0
+        ? course.semesterLabel.trim()
+        : `Semester ${course.semester}`;
+    return {
+      id: course.id,
+      code: course.code,
+      name: course.name,
+      // Mirror buildAllTimeLocalSnapshot's key derivation so each semester in
+      // the pool (Sem1..current) gets its own trend bucket.
+      semesterKey: `sem-${course.semester}-${semLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+      semesterNumber: course.semester,
+      semesterLabel: semLabel,
+      credits: course.credits,
+      numericScore: course.numericScore,
+      letterGrade: course.letterGrade,
+      gradePoint: course.gradePoint,
+      gradeNote: course.assessmentSummary,
+    };
+  });
 
 function buildGradeDistribution(
   rows: ReadonlyArray<AllTimeCourseRow>
@@ -167,7 +171,12 @@ function buildPreviewSnapshot(): AllTimeSnapshot {
   const cumulativeRows: AllTimeCourseRow[] = [];
   const semesters: SemesterTrendPoint[] = [];
 
-  for (const [key, semRows] of grouped.entries()) {
+  // Cumulative IPK assumes chronological order — do not trust pool order.
+  const orderedGroups = [...grouped.entries()].sort(
+    (a, b) => (a[1][0]?.semesterNumber ?? 0) - (b[1][0]?.semesterNumber ?? 0)
+  );
+
+  for (const [key, semRows] of orderedGroups) {
     cumulativeRows.push(...semRows);
     const semSummary = calculateGpa(semRows);
     const cumSummary = calculateGpa(cumulativeRows);
@@ -175,7 +184,7 @@ function buildPreviewSnapshot(): AllTimeSnapshot {
     semesters.push({
       key,
       semesterNumber: first.semesterNumber,
-      shortLabel: DEMO_SEMESTER1_SHORT_LABEL,
+      shortLabel: `Sem ${first.semesterNumber}`,
       fullLabel: first.semesterLabel,
       ips: semSummary.gpa,
       ipk: cumSummary.gpa,
@@ -190,38 +199,106 @@ function buildPreviewSnapshot(): AllTimeSnapshot {
     0,
     finalSummary.totalCredits - finalSummary.gradedCredits
   );
-  const utsReleasedCount = DEMO_SEMESTER1_COURSES.filter(
+  // Current semester = max semester among courses flagged current. UTS
+  // release only applies there; earlier semesters carry final grades.
+  const flaggedCurrentCourses = DEMO_SEMESTER1_COURSES.filter(
+    (course) => course.isCurrentSemester
+  );
+  const currentSemesterNumber =
+    flaggedCurrentCourses.length > 0
+      ? Math.max(...flaggedCurrentCourses.map((course) => course.semester))
+      : DEMO_SEMESTER1_COURSES.length > 0
+        ? Math.max(...DEMO_SEMESTER1_COURSES.map((course) => course.semester))
+        : (semesters[semesters.length - 1]?.semesterNumber ?? 1);
+  const currentCourses = (
+    flaggedCurrentCourses.length > 0
+      ? flaggedCurrentCourses
+      : DEMO_SEMESTER1_COURSES
+  ).filter((course) => course.semester === currentSemesterNumber);
+  const currentCredits = currentCourses.reduce(
+    (sum, course) => sum + course.credits,
+    0
+  );
+  const currentGradedCredits = currentCourses
+    .filter((course) => course.letterGrade !== null)
+    .reduce((sum, course) => sum + course.credits, 0);
+  const completedGradedCredits = DEMO_SEMESTER1_COURSES.filter(
+    (course) =>
+      course.semester !== currentSemesterNumber && course.letterGrade !== null
+  ).reduce((sum, course) => sum + course.credits, 0);
+  const utsReleasedCount = currentCourses.filter(
     (course) => course.utsScore !== null
   ).length;
-  const utsPendingCount = Math.max(
-    0,
-    DEMO_SEMESTER1_COURSES.length - utsReleasedCount
-  );
-  const gradedPct = Number(
-    ((finalSummary.gradedCredits / GRADUATION_TARGET_CREDITS) * 100).toFixed(1)
-  );
-  const pendingPct = Number(
-    ((pendingCredits / GRADUATION_TARGET_CREDITS) * 100).toFixed(1)
-  );
+  const pendingCourseLabels = currentCourses
+    .filter((course) => course.pendingGradeCount > 0)
+    .map((course) => course.shortCode);
+  const completedSemesterCount = semesters.filter(
+    (sem) => sem.semesterNumber < currentSemesterNumber
+  ).length;
+  const minSemesterNumber =
+    semesters.length > 0
+      ? Math.min(...semesters.map((sem) => sem.semesterNumber))
+      : currentSemesterNumber;
+  const toRailPct = (credits: number) =>
+    Number(((credits / GRADUATION_TARGET_CREDITS) * 100).toFixed(1));
+  const pendingPct = toRailPct(pendingCredits);
+
+  const progressRail: ProgressRailSegment[] = [];
+  if (completedGradedCredits > 0) {
+    progressRail.push({
+      id: "bernilai-akhir",
+      label: `Bernilai Akhir (${completedGradedCredits} SKS)`,
+      percent: toRailPct(completedGradedCredits),
+      color: "var(--brand-tertiary)",
+    });
+  }
+  if (currentGradedCredits > 0) {
+    progressRail.push({
+      id: "bernilai-uts",
+      label: `Pasca-UTS Sem ${currentSemesterNumber} (${currentGradedCredits} SKS)`,
+      percent: toRailPct(currentGradedCredits),
+      color: "var(--brand-primary)",
+    });
+  }
+  if (pendingCredits > 0) {
+    progressRail.push({
+      id: "belum-dinilai",
+      label: `Belum Dinilai (${pendingCredits} SKS)`,
+      percent: pendingPct,
+      color: "var(--brand-soft)",
+    });
+  }
+  if (progressRail.length === 0) {
+    progressRail.push({
+      id: "belum-dinilai",
+      label: `Belum Dinilai (${pendingCredits} SKS)`,
+      percent: pendingPct,
+      color: "var(--brand-soft)",
+    });
+  }
 
   return {
     subtitle:
-      "Ringkasan progres IPK sementara, SKS berjalan Semester 1 pasca-UTS, dan status nilai mata kuliah.",
+      minSemesterNumber === currentSemesterNumber
+        ? `Ringkasan progres IPK sementara, SKS berjalan Semester ${currentSemesterNumber} pasca-UTS, dan status nilai mata kuliah.`
+        : `Ringkasan progres IPK sementara Sem ${minSemesterNumber}–${currentSemesterNumber}, SKS berjalan Semester ${currentSemesterNumber} pasca-UTS, dan status nilai mata kuliah.`,
     metrics: [
       {
         id: "alltime-ipk",
         label: "IPK Sementara",
         value: finalSummary.gpa.toFixed(2),
-        delta: "Estimasi pasca-UTS Sem 1",
+        delta: `Estimasi pasca-UTS Sem ${currentSemesterNumber}`,
         deltaTone: "marine",
         deltaDirection: "neutral",
         href: "/gpa",
       },
       {
         id: "alltime-sks",
+        // SKS Berjalan is the current semester's load; total progress toward
+        // graduation lives in the delta and the rail (both vs 144 over all).
         label: "SKS Berjalan",
-        value: `${finalSummary.totalCredits} / ${GRADUATION_TARGET_CREDITS} SKS`,
-        delta: `${finalSummary.gradedCredits} bernilai UTS · ${pendingCredits} belum`,
+        value: `${currentCredits} SKS`,
+        delta: `${finalSummary.totalCredits}/${GRADUATION_TARGET_CREDITS} SKS ditempuh`,
         deltaTone: "marine",
         deltaDirection: "up",
         href: "/gpa",
@@ -230,7 +307,10 @@ function buildPreviewSnapshot(): AllTimeSnapshot {
         id: "alltime-mk",
         label: "Mata Kuliah",
         value: `${PREVIEW_COURSES.length} MK`,
-        delta: `${utsReleasedCount} ada nilai UTS · ${utsPendingCount} belum`,
+        delta:
+          currentCourses.length > 0
+            ? `${utsReleasedCount}/${currentCourses.length} MK Sem ${currentSemesterNumber} ada UTS`
+            : "Belum ada UTS dirilis",
         deltaTone: "marine",
         deltaDirection: "neutral",
         href: "/gpa",
@@ -239,31 +319,23 @@ function buildPreviewSnapshot(): AllTimeSnapshot {
         id: "alltime-sem",
         label: "Semester Berjalan",
         value: `${semesters.length} / ${TARGET_SEMESTERS} Sem`,
-        delta: "Semester pertama Fasilkom",
+        delta:
+          completedSemesterCount > 0
+            ? `${completedSemesterCount} semester tuntas · Sem ${currentSemesterNumber} berjalan`
+            : `Semester ${currentSemesterNumber} berjalan`,
         deltaTone: "marine",
         deltaDirection: "up",
         href: "/login",
       },
     ],
-    progressRail: [
-      {
-        id: "bernilai-uts",
-        label: `Bernilai UTS (${finalSummary.gradedCredits} SKS)`,
-        percent: gradedPct,
-        color: "var(--brand-primary)",
-      },
-      {
-        id: "belum-dinilai",
-        label: `Belum Dinilai (${pendingCredits} SKS)`,
-        percent: pendingPct,
-        color: "var(--brand-soft)",
-      },
-    ],
+    progressRail,
     semesters,
     gradeDistribution: buildGradeDistribution(PREVIEW_COURSES),
-    readinessTitle: "Progres Semester 1 (Pasca-UTS)",
+    readinessTitle: `Progres Semester ${currentSemesterNumber} (Pasca-UTS)`,
     readinessNote:
-      "MPKT serta beberapa tugas dan kuis pasca-UTS masih menunggu penilaian dosen.",
+      pendingCourseLabels.length > 0
+        ? `${pendingCourseLabels.join(", ")} dan tugas/kuis pasca-UTS Sem ${currentSemesterNumber} masih menunggu penilaian dosen.`
+        : `Beberapa tugas dan kuis pasca-UTS Sem ${currentSemesterNumber} masih menunggu penilaian dosen.`,
     courses: PREVIEW_COURSES,
   };
 }
@@ -540,7 +612,7 @@ export function buildScopedAllTimeView(
       progressRail: snapshot.progressRail,
       gradeDistribution: snapshot.gradeDistribution,
       gradeDistributionSubtitle:
-        "Sebaran indeks nilai akhir lintas seluruh semester.",
+        "Sebaran indeks nilai lintas seluruh semester.",
       readinessTitle: snapshot.readinessTitle,
       readinessNote: snapshot.readinessNote,
       courses: snapshot.courses,

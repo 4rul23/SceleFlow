@@ -50,7 +50,8 @@ const courseBaseFields = {
   semesterLabel: z.string().trim().max(80).nullable(),
   isCurrentSemester: z.boolean(),
   isExcluded: z.boolean(),
-  credits: z.coerce.number().int().min(1).max(12),
+  // 0 credits is allowed for non-course items.
+  credits: z.coerce.number().int().min(0).max(12),
   numericScore: z.union([z.null(), z.coerce.number().min(0).max(100)]),
   letterGrade: letterGradeSchema.nullable(),
   rubric: courseRubricSchema.nullable(),

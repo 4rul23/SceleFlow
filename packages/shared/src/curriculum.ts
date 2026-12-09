@@ -31,6 +31,12 @@ export interface CurriculumCourse {
   minCredits?: number;
   minSemester?: number;
   electiveGroup?: string;
+  /**
+   * Special Semester-1 item (EPT), not a regular course: rendered as a
+   * done/not-done status with a direct letter grade, excluded from the
+   * course tiles/graph and from sodok evaluation, but worth 2 SKS.
+   */
+  isEpt?: boolean;
   description: string;
 }
 
@@ -168,24 +174,29 @@ export const FASILKOM_CURRICULUM: Record<
           "Mata Kuliah Pengembangan Kepribadian Agama UI untuk membangun integritas moral, spiritualitas, dan toleransi.",
       },
       {
-        id: "bing",
-        code: "UIGE600003",
-        shortName: "B. Inggris",
-        name: "MPK Bahasa Inggris",
+        id: "ept",
+        code: "EPT",
+        shortName: "EPT",
+        name: "EPT (English Proficiency Test)",
         aliases: [
+          "EPT",
+          "EPT UI",
+          "English Proficiency Test",
           "MPK Bahasa Inggris",
           "MPK B. Inggris",
           "Bahasa Inggris",
           "Bahasa Inggris Akademik",
           "B. Inggris",
+          "UIGE600003",
           "UIGE600002",
         ],
         credits: 2,
         recommendedSemester: 1,
         category: "wajib_ui",
         prerequisites: [],
+        isEpt: true,
         description:
-          "Keterampilan membaca literatur akademik, menulis ringkasan ilmiah, serta presentasi dalam bahasa Inggris.",
+          "Tes kecakapan bahasa Inggris UI khusus mahasiswa baru Semester 1. Bukan mata kuliah reguler: statusnya cukup ditandai sudah/belum selesai dengan huruf mutu langsung (A, A-, B+, dst.) tanpa skor numerik, dan menyumbang 2 SKS.",
       },
       {
         id: "matdis1",
@@ -1247,24 +1258,29 @@ export const FASILKOM_CURRICULUM: Record<
           "Mata Kuliah Pengembangan Kepribadian Agama UI untuk membangun integritas moral, spiritualitas, dan toleransi.",
       },
       {
-        id: "bing",
-        code: "UIGE600003",
-        shortName: "B. Inggris",
-        name: "MPK B. Inggris",
+        id: "ept",
+        code: "EPT",
+        shortName: "EPT",
+        name: "EPT (English Proficiency Test)",
         aliases: [
+          "EPT",
+          "EPT UI",
+          "English Proficiency Test",
           "MPK B. Inggris",
           "MPK Bahasa Inggris",
           "Bahasa Inggris",
           "Bahasa Inggris Akademik",
           "B. Inggris",
+          "UIGE600003",
           "UIGE600002",
         ],
         credits: 2,
         recommendedSemester: 1,
         category: "wajib_ui",
         prerequisites: [],
+        isEpt: true,
         description:
-          "Keterampilan membaca literatur akademik, menulis ringkasan ilmiah, serta presentasi dalam bahasa Inggris.",
+          "Tes kecakapan bahasa Inggris UI khusus mahasiswa baru Semester 1. Bukan mata kuliah reguler: statusnya cukup ditandai sudah/belum selesai dengan huruf mutu langsung (A, A-, B+, dst.) tanpa skor numerik, dan menyumbang 2 SKS.",
       },
       {
         id: "kalkulus1",
@@ -2244,24 +2260,29 @@ export const FASILKOM_CURRICULUM: Record<
           "Mata Kuliah Pengembangan Kepribadian Agama UI untuk membangun integritas moral, spiritualitas, dan toleransi.",
       },
       {
-        id: "bing",
-        code: "UIGE600003",
-        shortName: "B. Inggris",
-        name: "MPK Bahasa Inggris",
+        id: "ept",
+        code: "EPT",
+        shortName: "EPT",
+        name: "EPT (English Proficiency Test)",
         aliases: [
+          "EPT",
+          "EPT UI",
+          "English Proficiency Test",
           "MPK Bahasa Inggris",
           "MPK B. Inggris",
           "Bahasa Inggris",
           "Bahasa Inggris Akademik",
           "B. Inggris",
+          "UIGE600003",
           "UIGE600002",
         ],
         credits: 2,
         recommendedSemester: 1,
         category: "wajib_ui",
         prerequisites: [],
+        isEpt: true,
         description:
-          "Keterampilan membaca literatur akademik, menulis ringkasan ilmiah, serta presentasi dalam bahasa Inggris.",
+          "Tes kecakapan bahasa Inggris UI khusus mahasiswa baru Semester 1. Bukan mata kuliah reguler: statusnya cukup ditandai sudah/belum selesai dengan huruf mutu langsung (A, A-, B+, dst.) tanpa skor numerik, dan menyumbang 2 SKS.",
       },
       {
         id: "struklin",
@@ -3310,6 +3331,8 @@ export function evaluateCurriculum(
   const activePlannedSodokIds = new Set<string>();
 
   for (const course of catalog.courses) {
+    // EPT is a Semester-1 status item, not a regular course tile.
+    if (course.isEpt) continue;
     const matchedAccountCourse = matchedById.get(course.id) ?? null;
     const isManuallyCompleted = manualCompletedSet.has(course.id);
     const isCompleted = completedIds.has(course.id);

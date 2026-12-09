@@ -489,6 +489,19 @@ def test_pydantic_camelcase_schemas_and_validators() -> None:
     settings_in = LmsSettingsInput.model_validate({"autoSyncIntervalMinutes": 60})
     assert settings_in.auto_sync_interval_minutes == 60
 
+    # 0 credits is valid for non-course items.
+    ept_in = CreateCourseInput.model_validate(
+        {
+            "code": "EPT",
+            "name": "EPT (English Proficiency Test)",
+            "semester": 1,
+            "credits": 0,
+            "letterGrade": "A-",
+        }
+    )
+    assert ept_in.credits == 0
+    assert ept_in.letter_grade == "A-"
+
     dto = Course.model_validate(
         {
             "id": "c1",
@@ -1179,27 +1192,38 @@ def test_demo_account_login_isolation_and_gpa(client: TestClient) -> None:
     assert demo_payload["user"]["username"] == "demo.ilkom"
     assert demo_payload["user"]["studyProgram"] == "S1 Ilmu Komputer"
 
-    # Demo session sees 6 completed Sem 1 Ilkom courses (18 SKS, IP 3.73) and NOT real_course_id
+    # Demo session sees 5 completed Sem 1 Ilkom courses + EPT (18 SKS, IP 3.73) and NOT real_course_id
     cur_res = client.get("/api/courses?scope=current")
     assert cur_res.status_code == 200
     cur_data = cur_res.json()
-    assert len(cur_data["courses"]) == 6
+    regular_courses = [c for c in cur_data["courses"] if c["code"] != "EPT"]
+    ept_courses = [c for c in cur_data["courses"] if c["code"] == "EPT"]
+    assert len(regular_courses) == 5
+    assert len(ept_courses) == 1
+    # EPT replaces MPK Bahasa Inggris: 2 SKS, direct letter grade, no numeric score/rubric.
+    ept = ept_courses[0]
+    assert ept["name"] == "EPT (English Proficiency Test)"
+    assert ept["credits"] == 2
+    assert ept["numericScore"] is None
+    assert ept["letterGrade"] == "A-"
+    assert ept["rubric"] is None
+    assert all(c["code"] != "UIGE600003" for c in cur_data["courses"])
     assert all(not c["isCurrentSemester"] for c in cur_data["courses"])
     assert all(c["id"] != real_course_id for c in cur_data["courses"])
     assert cur_data["summary"]["totalCredits"] == 18
     assert 3.6 <= cur_data["summary"]["gpa"] <= 3.8
     assert cur_data["summary"]["gpa"] == 3.73
 
-    # Demo assignments: 24 tasks (4 per course), all 100% done
+    # Demo assignments: 20 tasks (4 per regular course; EPT has none), all 100% done
     asgn_res = client.get("/api/assignments")
     assert asgn_res.status_code == 200
     asgn_list = asgn_res.json()["assignments"]
-    assert len(asgn_list) == 24
+    assert len(asgn_list) == 20
     assert all(a["status"] == "done" for a in asgn_list)
 
-    # Verify demo-v2 rubric enrichment: 100% weight, 5% Keaktifan, explicit sub-items & lmsGradeItems
-    for course in cur_data["courses"]:
-        assert str(course["lmsCourseId"]).startswith("demo-v2:")
+    # Verify demo-v4 rubric enrichment: 100% weight, 5% Keaktifan, explicit sub-items & lmsGradeItems
+    for course in regular_courses:
+        assert str(course["lmsCourseId"]).startswith("demo-v4:")
         rubric = course["rubric"]
         assert rubric is not None
         components = rubric["components"]
@@ -1220,7 +1244,7 @@ def test_demo_account_login_isolation_and_gpa(client: TestClient) -> None:
             for sub in comp["items"]:
                 assert sub["lmsGradeItemId"] in grade_item_ids
 
-    ddp1 = next(c for c in cur_data["courses"] if c["code"] == "CSGE601020")
+    ddp1 = next(c for c in regular_courses if c["code"] == "CSGE601020")
     ddp1_item_names = {
         sub["name"]
         for comp in ddp1["rubric"]["components"]
@@ -1241,14 +1265,14 @@ def test_demo_account_login_isolation_and_gpa(client: TestClient) -> None:
     non_demo_courses = client.get("/api/courses?scope=all").json()["courses"]
     assert [c["id"] for c in non_demo_courses] == [real_course_id]
 
-    # Simulate legacy demo-v1 rows in SQLite and verify next demo login auto-upgrades to demo-v2
+    # Simulate legacy demo-v1 rows in SQLite and verify next demo login auto-upgrades to demo-v4
     # without touching owner_id IS NULL rows
     with db_session() as conn:
         conn.execute(
             "UPDATE courses SET lms_course_id = NULL, rubric_json = NULL, lms_grade_items_json = '[]' WHERE owner_id = 'demo-ilkom-sem1'"
         )
         conn.execute(
-            "DELETE FROM assignments WHERE owner_id = 'demo-ilkom-sem1' AND id > 'demo-sem1-asgn-18'"
+            "DELETE FROM assignments WHERE owner_id = 'demo-ilkom-sem1' AND id > 'demo-sem1-asgn-16'"
         )
 
     # 2. Credential login (`demo.ilkom` / `demo123`) via `/api/auth/login`
@@ -1260,9 +1284,11 @@ def test_demo_account_login_isolation_and_gpa(client: TestClient) -> None:
     assert cred_res.json()["user"]["username"] == "demo.ilkom"
     upgraded_courses = client.get("/api/courses?scope=all").json()["courses"]
     assert len(upgraded_courses) == 6
-    assert all(str(c["lmsCourseId"]).startswith("demo-v2:") for c in upgraded_courses)
-    assert all(len(c["lmsGradeItems"]) > 0 for c in upgraded_courses)
-    assert len(client.get("/api/assignments").json()["assignments"]) == 24
+    assert all(str(c["lmsCourseId"]).startswith("demo-v4:") for c in upgraded_courses)
+    upgraded_regular = [c for c in upgraded_courses if c["code"] != "EPT"]
+    assert len(upgraded_regular) == 5
+    assert all(len(c["lmsGradeItems"]) > 0 for c in upgraded_regular)
+    assert len(client.get("/api/assignments").json()["assignments"]) == 20
 
     # Real user course (owner_id IS NULL) remains untouched after upgrade
     client.post("/api/auth/logout")

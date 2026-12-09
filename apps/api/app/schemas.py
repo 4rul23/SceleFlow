@@ -128,7 +128,8 @@ class CreateCourseInput(CamelModel):
     )
     is_current_semester: bool = Field(default=True, alias="isCurrentSemester")
     is_excluded: bool = Field(default=False, alias="isExcluded")
-    credits: int = Field(ge=1, le=12)
+    # 0 credits allowed for non-course items.
+    credits: int = Field(ge=0, le=12)
     numeric_score: float | None = Field(
         default=None, ge=0, le=100, alias="numericScore"
     )
@@ -147,7 +148,7 @@ class UpdateCourseInput(CamelModel):
         default=None, alias="isCurrentSemester"
     )
     is_excluded: bool | None = Field(default=None, alias="isExcluded")
-    credits: int | None = Field(default=None, ge=1, le=12)
+    credits: int | None = Field(default=None, ge=0, le=12)
     numeric_score: float | None = Field(
         default=None, ge=0, le=100, alias="numericScore"
     )

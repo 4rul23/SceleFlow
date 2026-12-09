@@ -8,8 +8,6 @@ import {
 import {
   DEMO_SEMESTER1_COURSES,
   DEMO_SEMESTER1_PHASE_LABEL,
-  DEMO_SEMESTER1_SHORT_LABEL,
-  DEMO_SEMESTER1_TERM,
 } from "@/data/demo-semester1";
 
 export type DashboardDataMode = "preview" | "local";
@@ -125,9 +123,52 @@ const SEM1_UNGRADED_CREDITS = Math.max(
   0,
   SEM1_GPA.totalCredits - SEM1_GPA.gradedCredits
 );
-const SEM1_UTS_COURSES = DEMO_SEMESTER1_COURSES.filter(
+// The demo pool now spans several semesters: completed semesters carry final
+// grades and only the latest semester is flagged current (pasca-UTS). Derive
+// that current semester instead of hardcoding the first semester.
+const PREVIEW_FLAGGED_CURRENT_COURSES = DEMO_SEMESTER1_COURSES.filter(
+  (course) => course.isCurrentSemester
+);
+const PREVIEW_CURRENT_SEMESTER =
+  PREVIEW_FLAGGED_CURRENT_COURSES.length > 0
+    ? Math.max(
+        ...PREVIEW_FLAGGED_CURRENT_COURSES.map((course) => course.semester)
+      )
+    : DEMO_SEMESTER1_COURSES.length > 0
+      ? Math.max(...DEMO_SEMESTER1_COURSES.map((course) => course.semester))
+      : 1;
+const PREVIEW_CURRENT_SEMESTER_COURSES = (
+  PREVIEW_FLAGGED_CURRENT_COURSES.length > 0
+    ? PREVIEW_FLAGGED_CURRENT_COURSES
+    : DEMO_SEMESTER1_COURSES
+).filter((course) => course.semester === PREVIEW_CURRENT_SEMESTER);
+const PREVIEW_CURRENT_TERM_LABEL =
+  PREVIEW_CURRENT_SEMESTER_COURSES.find((course) =>
+    course.semesterLabel?.trim()
+  )?.semesterLabel?.trim() ?? null;
+const PREVIEW_SEMESTER_LABEL = PREVIEW_CURRENT_TERM_LABEL
+  ? `Sem ${PREVIEW_CURRENT_SEMESTER} · ${PREVIEW_CURRENT_TERM_LABEL}`
+  : `Sem ${PREVIEW_CURRENT_SEMESTER}`;
+const PREVIEW_MIN_SEMESTER =
+  DEMO_SEMESTER1_COURSES.length > 0
+    ? Math.min(...DEMO_SEMESTER1_COURSES.map((course) => course.semester))
+    : PREVIEW_CURRENT_SEMESTER;
+const PREVIEW_CURRENT_UTS_COURSES = PREVIEW_CURRENT_SEMESTER_COURSES.filter(
   (course) => course.utsScore !== null
 );
+const PREVIEW_CURRENT_TOP_UTS_COURSE =
+  [...PREVIEW_CURRENT_UTS_COURSES].sort(
+    (a, b) => (b.utsScore ?? 0) - (a.utsScore ?? 0)
+  )[0] ?? null;
+const PREVIEW_CURRENT_PENDING_COUNT = PREVIEW_CURRENT_SEMESTER_COURSES.reduce(
+  (sum, course) => sum + course.pendingGradeCount,
+  0
+);
+const PREVIEW_CURRENT_UNRELEASED_COUNT =
+  PREVIEW_CURRENT_SEMESTER_COURSES.reduce(
+    (sum, course) => sum + course.unreleasedCount,
+    0
+  );
 const SEM1_SCORES = DEMO_SEMESTER1_COURSES.map(
   (course) => course.numericScore
 ).filter((score): score is number => score !== null && Number.isFinite(score));
@@ -174,14 +215,19 @@ const SEM1_FAK_CREDITS = DEMO_SEMESTER1_COURSES.filter(
 ).reduce((sum, course) => sum + course.credits, 0);
 
 export const CURRENT_SEMESTER_PREVIEW: DashboardSnapshot = {
-  semesterLabel: `${DEMO_SEMESTER1_SHORT_LABEL} · ${DEMO_SEMESTER1_TERM}`,
-  subtitle: "Mode Demo · Semester 1",
+  semesterLabel: PREVIEW_SEMESTER_LABEL,
+  subtitle: `Mode Demo · Semester ${PREVIEW_CURRENT_SEMESTER} · Pasca-UTS`,
   metrics: [
     {
       id: "ips",
-      label: "IPS",
+      // SEM1_GPA aggregates the whole Sem1..current pool, so this is the
+      // cumulative IPK sementara — not the current semester's IPS.
+      label: "IPK Sementara",
       value: SEM1_GPA.gpa.toFixed(2),
-      delta: `${SEM1_UTS_COURSES.length}/${DEMO_SEMESTER1_COURSES.length} MK ada UTS`,
+      delta:
+        PREVIEW_CURRENT_SEMESTER_COURSES.length > 0
+          ? `${PREVIEW_CURRENT_UTS_COURSES.length}/${PREVIEW_CURRENT_SEMESTER_COURSES.length} MK Sem ${PREVIEW_CURRENT_SEMESTER} ada UTS`
+          : "Estimasi pasca-UTS",
       deltaTone: "marine",
       deltaDirection: "neutral",
       href: "/gpa",
@@ -208,7 +254,10 @@ export const CURRENT_SEMESTER_PREVIEW: DashboardSnapshot = {
       id: "credits",
       label: "SKS",
       value: `${SEM1_GPA.totalCredits} SKS`,
-      delta: `${DEMO_SEMESTER1_COURSES.length} matkul`,
+      delta:
+        PREVIEW_MIN_SEMESTER === PREVIEW_CURRENT_SEMESTER
+          ? `${DEMO_SEMESTER1_COURSES.length} matkul`
+          : `${DEMO_SEMESTER1_COURSES.length} matkul · Sem ${PREVIEW_MIN_SEMESTER}–${PREVIEW_CURRENT_SEMESTER}`,
       deltaTone: "marine",
       deltaDirection: "up",
       href: "/gpa",
@@ -235,7 +284,7 @@ export const CURRENT_SEMESTER_PREVIEW: DashboardSnapshot = {
     },
   ],
   chartTitle: "Skor per Pekan",
-  chartDelta: "5 MK bernilai UTS",
+  chartDelta: `${PREVIEW_CURRENT_UTS_COURSES.length} MK Sem ${PREVIEW_CURRENT_SEMESTER} bernilai UTS`,
   chartDeltaTone: "success",
   defaultSelectedWeekIndex: 8,
   weeklySeries: [
@@ -254,13 +303,31 @@ export const CURRENT_SEMESTER_PREVIEW: DashboardSnapshot = {
   ],
   sceleHighlight: {
     stagePills: [
-      { id: "uts-ddp1", text: "DDP 1 · UTS 90", muted: true },
-      { id: "pending-grade", text: "3 tugas tunggu nilai" },
+      {
+        id: "uts-top",
+        text: PREVIEW_CURRENT_TOP_UTS_COURSE
+          ? `${PREVIEW_CURRENT_TOP_UTS_COURSE.shortCode} · UTS ${PREVIEW_CURRENT_TOP_UTS_COURSE.utsScore}`
+          : `Sem ${PREVIEW_CURRENT_SEMESTER} · Pasca-UTS`,
+        muted: true,
+      },
+      {
+        id: "pending-grade",
+        text:
+          PREVIEW_CURRENT_PENDING_COUNT > 0
+            ? `${PREVIEW_CURRENT_PENDING_COUNT} tugas tunggu nilai`
+            : `Sem ${PREVIEW_CURRENT_SEMESTER} · Pasca-UTS`,
+      },
     ],
     interactivePrompts: [
-      "UTS DDP 1 dinilai 90/100",
-      "3 tugas tunggu nilai",
-      "4 jadwal belum rilis",
+      PREVIEW_CURRENT_TOP_UTS_COURSE
+        ? `UTS ${PREVIEW_CURRENT_TOP_UTS_COURSE.shortCode} dinilai ${PREVIEW_CURRENT_TOP_UTS_COURSE.utsScore}/100`
+        : `Nilai UTS Sem ${PREVIEW_CURRENT_SEMESTER} pasca rilis`,
+      PREVIEW_CURRENT_PENDING_COUNT > 0
+        ? `${PREVIEW_CURRENT_PENDING_COUNT} tugas tunggu nilai`
+        : `Tugas Sem ${PREVIEW_CURRENT_SEMESTER} dinilai`,
+      PREVIEW_CURRENT_UNRELEASED_COUNT > 0
+        ? `${PREVIEW_CURRENT_UNRELEASED_COUNT} jadwal belum rilis`
+        : `Jadwal Sem ${PREVIEW_CURRENT_SEMESTER} terbit`,
     ],
     title: "Sinkronisasi SCELE",
     description: "Tarik matkul, tugas, dan nilai SCELE.",
@@ -270,11 +337,13 @@ export const CURRENT_SEMESTER_PREVIEW: DashboardSnapshot = {
   radialQuality: {
     title: "Kualitas Nilai",
     centerValue: SEM1_GPA.gpa.toFixed(2),
-    centerCaption: "IPS",
+    centerCaption: "IPK",
     segments: [
       { id: "indeks-a", label: "Indeks A", percent: SEM1_A_PCT, color: "var(--brand-primary)" },
       { id: "indeks-b", label: "Indeks B", percent: SEM1_B_PCT, color: "var(--brand-secondary)" },
-      { id: "belum-dinilai", label: "Belum Dinilai", percent: SEM1_PENDING_PCT, color: "var(--brand-tertiary)" },
+      // Remainder over the whole pool mixes lower final grades from completed
+      // semesters with still-ungraded current-semester courses.
+      { id: "belum-dinilai", label: "Lainnya", percent: SEM1_PENDING_PCT, color: "var(--brand-tertiary)" },
     ],
   },
   coursePerformance: SEM1_TOP_COURSES,
