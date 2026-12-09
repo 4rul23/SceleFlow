@@ -701,6 +701,54 @@ def test_scele_helper_functions() -> None:
     assert find_matching_grade_item("x", "Course total", grade_items) is None
     assert find_matching_grade_item("901", "Lab 01", grade_items) is None
 
+    # Instance match (itemmodule + iteminstance) is name-proof and beats a
+    # different item whose title happens to match exactly.
+    instance_items = [
+        {"id": "9001", "name": "Totally Different Lab", "itemModule": "assign", "itemInstance": "901", "score": 77.0, "maxScore": 100.0},
+        {"id": "9002", "name": "Lab 01", "itemModule": "assign", "itemInstance": 902, "score": 88.0, "maxScore": 100.0},
+        {"id": "9003", "name": "Quiz Right", "itemModule": "quiz", "itemInstance": 902, "score": 66.0, "maxScore": 100.0},
+    ]
+    assert find_matching_grade_item("901", "Lab 01", instance_items)["id"] == "9001"
+    # quiz-902 resolves by quiz instance, not the assign item sharing the id.
+    assert find_matching_grade_item("quiz-902", "Lab 01", instance_items)["id"] == "9003"
+
+    # Prefix tiers: long assignment titles against short grade-item names.
+    assert find_matching_grade_item(
+        "quiz-1", "UTS Dasar-Dasar Pemrograman 1", [{"id": "u1", "name": "UTS", "score": 86.0}]
+    )["id"] == "u1"
+    assert find_matching_grade_item(
+        "x",
+        "Lab 01 - Tito Harland",
+        [
+            {"id": "l0", "name": "Lab", "score": 50.0},
+            {"id": "l1", "name": "Lab 01", "score": None},
+            {"id": "l2", "name": "Lab 01", "score": 90.0},
+        ],
+    )["id"] == "l2"
+    # Reverse prefix: grade-item name carries the longer title.
+    assert find_matching_grade_item(
+        "x", "Lab 09", [{"id": "l9", "name": "Lab 09 Tito Harland", "score": 70.0}]
+    )["id"] == "l9"
+    # Stem tier ignores zero padding and leading context words.
+    assert find_matching_grade_item(
+        "55",
+        "Praktikum Lab 1 Perdana",
+        [{"id": "ls", "name": "Lab 01", "itemModule": "assign", "score": 91.0}],
+    )["id"] == "ls"
+    # Combined/range titles must not silently take the first item's score.
+    assert find_matching_grade_item(
+        "x",
+        "Praktikum Lab 1 - 6 & Tugas Mandiri 1 - 4",
+        [
+            {"id": "c1", "name": "Lab 1", "score": 80.0},
+            {"id": "c2", "name": "Tugas Mandiri 1", "score": 81.0},
+        ],
+    ) is None
+    # Stored link wins over every title heuristic.
+    assert find_matching_grade_item(
+        None, "nope", [{"id": "m1", "name": "Other", "score": 5.0}], lms_grade_item_id="m1"
+    )["score"] == 5.0
+
 
 def test_scele_adapter_with_mock_transport(monkeypatch: pytest.MonkeyPatch) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1209,11 +1257,46 @@ def test_auth_and_lms_routes(
     # persist the raw mirror 9.0/10.0.
     with db_session() as conn:
         synced_row = conn.execute(
-            "SELECT score, max_score FROM assignments WHERE lms_assignment_id = 'quiz-701'"
+            "SELECT score, max_score, lms_grade_item_id FROM assignments WHERE lms_assignment_id = 'quiz-701'"
         ).fetchone()
     assert synced_row is not None
     assert synced_row["score"] == 9.0
     assert synced_row["max_score"] == 10.0
+    assert synced_row["lms_grade_item_id"] == "g1"
+
+    # A later sync whose producer returns lmsGradeItems=None (e.g. the
+    # gradebook fetch failed transiently) must preserve stored grade
+    # items and the course numeric score instead of wiping them.
+    async def mock_fetch_sync_data_partial(**_kwargs: Any) -> dict[str, Any]:
+        return {
+            "activeSemesterLabel": "Gasal 2026/2027",
+            "courses": [
+                {
+                    "lmsCourseId": "555",
+                    "code": "CSGE601010",
+                    "name": "Matematika Diskret 1",
+                    "semester": 1,
+                    "semesterLabel": "Gasal 2026/2027",
+                    "isCurrentSemester": True,
+                    "isPreEntryAudit": False,
+                    "credits": 3,
+                    "numericScore": None,
+                    "lmsGradeItems": None,
+                }
+            ],
+            "assignments": [],
+            "syncedAt": int(time.time() * 1000),
+        }
+
+    monkeypatch.setattr(scele_mod.scele_adapter, "fetch_sync_data", mock_fetch_sync_data_partial)
+    assert client.post("/api/lms/sync").status_code == 200
+    with db_session() as conn:
+        preserved_course = conn.execute(
+            "SELECT numeric_score, lms_grade_items_json FROM courses WHERE lms_course_id = '555'"
+        ).fetchone()
+    assert preserved_course is not None
+    assert preserved_course["numeric_score"] == 90.0
+    assert json.loads(preserved_course["lms_grade_items_json"])[0]["id"] == "g1"
 
     # Auto-hydration when lms_connections row is deleted while user still has scele_token
     with db_session() as conn:
@@ -2025,3 +2108,213 @@ def test_manual_assignment_zero_score_is_graded_not_waiting(
     assert _rubric_subitem(after_clear, "q1")["score"] is None
     assert after_clear["numericScore"] is None
     assert after_clear["letterGrade"] is None
+
+
+def test_extract_grade_items_captures_item_instance() -> None:
+    extracted = scele_mod._extract_course_grade_items(
+        {
+            "usergrades": [
+                {
+                    "gradeitems": [
+                        {"id": 8012, "itemtype": "mod", "itemmodule": "assign", "itemname": "Lab 01", "iteminstance": 901, "graderaw": 88, "grademax": 100},
+                        {"id": 8013, "itemtype": "mod", "itemmodule": "quiz", "itemname": "Kuis 1", "iteminstance": "0902", "graderaw": 9, "grademax": 10},
+                        {"id": 8014, "itemtype": "manual", "itemname": "Bonus Manual", "graderaw": 5, "grademax": 10},
+                        {"id": 99, "itemtype": "course", "itemname": "Course total", "graderaw": 80, "grademax": 100},
+                    ]
+                }
+            ]
+        }
+    )
+    assert [item["itemInstance"] for item in extracted] == ["901", "902", None]
+    assert extracted[0]["itemModule"] == "assign"
+
+
+def test_adapter_backfills_assign_grade_items_and_none_on_grade_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = {"fail_grades": False}
+
+    async def fake_call(
+        base_url: str,
+        token: str,
+        wsfunction: str,
+        params: Any = None,
+        client: Any = None,
+    ) -> Any:
+        if wsfunction == "core_course_get_categories":
+            return [{"id": 5, "name": "Gasal 2026/2027", "parent": 0}]
+        if wsfunction == "core_enrol_get_users_courses":
+            return [
+                {
+                    "id": 201,
+                    "shortname": "CSGE601020-2026",
+                    "fullname": "Dasar-Dasar Pemrograman 1 (Gasal 2026/2027)",
+                    "category": 5,
+                    "hidden": False,
+                }
+            ]
+        if wsfunction == "mod_assign_get_assignments":
+            return {"courses": []}
+        if wsfunction == "mod_quiz_get_quizzes_by_courses":
+            return {"quizzes": []}
+        if wsfunction == "core_calendar_get_action_events_by_timesort":
+            return {"events": []}
+        if wsfunction == "gradereport_user_get_grade_items":
+            if state["fail_grades"]:
+                raise RuntimeError("gradebook boom")
+            return {
+                "usergrades": [
+                    {
+                        "gradeitems": [
+                            {"id": 9001, "itemtype": "mod", "itemmodule": "assign", "itemname": "Lab 07", "iteminstance": 777, "graderaw": 88, "grademax": 100},
+                            {"id": 9002, "itemtype": "mod", "itemmodule": "quiz", "itemname": "Kuis 9", "iteminstance": 888, "graderaw": 9, "grademax": 10},
+                        ]
+                    }
+                ]
+            }
+        return {}
+
+    monkeypatch.setattr(scele_mod, "_call_moodle_ws", fake_call)
+    adapter = SceleAdapter()
+
+    res = asyncio.run(
+        adapter.fetch_sync_data(
+            "https://scele.cs.ui.ac.id", token="t", user_id=77, entry_year=2026
+        )
+    )
+    by_id = {a["lmsAssignmentId"]: a for a in res["assignments"]}
+    # Assign grade items are backfilled too (not only quizzes), keyed by
+    # the Moodle instance id with the stable grade-item link attached.
+    assert by_id["777"]["score"] == 88
+    assert by_id["777"]["lmsGradeItemId"] == "9001"
+    assert by_id["777"]["status"] == "done"
+    assert by_id["gradequiz-9002"]["score"] == 9
+    assert res["courses"][0]["lmsGradeItems"][0]["itemInstance"] == "777"
+
+    # Gradebook failure must surface as None (preserve stored items at
+    # sync), never as an empty list that would wipe them.
+    state["fail_grades"] = True
+    res_fail = asyncio.run(
+        adapter.fetch_sync_data(
+            "https://scele.cs.ui.ac.id", token="t", user_id=77, entry_year=2026
+        )
+    )
+    assert res_fail["courses"][0]["lmsGradeItems"] is None
+    assert res_fail["courses"][0]["numericScore"] is None
+
+
+def test_refresh_stored_rubric_and_soft_practice_exemption() -> None:
+    from app.services.rubric import refresh_rubric_scores_from_grade_items
+
+    rubric = {
+        "templateKey": "custom",
+        "maxScoreCap": 100,
+        "gradeMode": "projected",
+        "components": [
+            {
+                "id": "lab",
+                "name": "Praktikum Lab",
+                "category": "praktikum",
+                "weight": 15,
+                "frequencyNote": "10x",
+                "score": None,
+                "items": [
+                    {"id": "slot-1", "name": "Lab 1", "score": None, "lmsGradeItemId": None},
+                    {"id": "lms-8001", "name": "Lab 2", "score": 50, "lmsGradeItemId": "8001"},
+                    {"id": "manual-x", "name": "Extra Manual", "score": 70, "lmsGradeItemId": "manual:abc"},
+                ],
+            },
+            {
+                "id": "uts",
+                "name": "UTS",
+                "category": "uts",
+                "weight": 25,
+                "frequencyNote": "1x",
+                "score": 60,
+                "items": [],
+            },
+        ],
+    }
+    grade_items = [
+        {"id": "8001", "name": "Lab 2", "itemModule": "assign", "score": 9, "maxScore": 10, "percentage": 90},
+        {"id": "8002", "name": "Lab 01", "itemModule": "assign", "score": 80, "maxScore": 100, "percentage": 80},
+        {"id": "8003", "name": "UTS Bag A", "itemModule": "quiz", "score": 68.79, "maxScore": 80, "percentage": 85.99},
+        {"id": "8004", "name": "UTS Bag B", "itemModule": "quiz", "score": 12, "maxScore": 12, "percentage": 100},
+    ]
+    refreshed = refresh_rubric_scores_from_grade_items(rubric, grade_items)
+    lab_items = refreshed["components"][0]["items"]
+    # Planned slot adopts the zero-padded Lab 01 grade item by stem.
+    assert lab_items[0]["score"] == 80
+    assert lab_items[0]["lmsGradeItemId"] == "8002"
+    # Already-linked sub-item follows the current LMS percentage.
+    assert lab_items[1]["score"] == 90
+    # Manual synthetic sub-items are never touched by LMS refresh.
+    assert lab_items[2]["score"] == 70
+    assert lab_items[2]["lmsGradeItemId"] == "manual:abc"
+    # Single-exam component recombines its bag items (raw-weighted).
+    assert refreshed["components"][1]["score"] == 87.82
+    validate_course_rubric(refreshed)
+
+    # Manual gradeMode: stored scores are the source of truth, unchanged.
+    manual_rubric = {**rubric, "gradeMode": "manual"}
+    manual_refreshed = refresh_rubric_scores_from_grade_items(manual_rubric, grade_items)
+    assert manual_refreshed["components"][0]["items"][0]["score"] is None
+    assert manual_refreshed["components"][1]["score"] == 60
+
+    # Soft practice patterns (lab name suffix) only drop while ungraded;
+    # hard patterns (latihan/past-year) drop even when graded.
+    kept = filter_meaningful_lms_grade_items(
+        [
+            {"id": "1", "name": "Lab 09 - Tito", "itemModule": "assign", "score": 88, "maxScore": 100, "percentage": 88},
+            {"id": "2", "name": "Latihan UTS Bagian B", "itemModule": "quiz", "score": 10, "maxScore": 10, "percentage": 100},
+            {"id": "3", "name": "Lab 10 - Andi", "itemModule": "assign", "score": None, "maxScore": 100, "percentage": None},
+            {"id": "4", "name": "Lab 11", "itemModule": "assign", "score": None, "maxScore": 100, "percentage": None},
+        ]
+    )
+    assert [item["name"] for item in kept] == ["Lab 09 - Tito", "Lab 11"]
+    assert is_practice_or_non_graded_item("Lab 09 - Tito", "assign", has_score=True) is False
+    assert is_practice_or_non_graded_item("Lab 09 - Tito", "assign", has_score=False) is True
+    assert is_practice_or_non_graded_item("Latihan UTS", "quiz", has_score=True) is True
+
+
+def test_exam_component_sync_back_to_grade_items() -> None:
+    from app.routers.courses import _sync_rubric_scores_to_grade_items
+
+    def make_items() -> list[dict[str, Any]]:
+        return [
+            {"id": "a1", "name": "UTS Bag A", "itemModule": "quiz", "score": 68.79, "maxScore": 80, "percentage": 85.99},
+            {"id": "a2", "name": "UTS Bag B", "itemModule": "quiz", "score": 12, "maxScore": 12, "percentage": 100},
+            {"id": "u1", "name": "UAS", "itemModule": "quiz", "score": 70, "maxScore": 100, "percentage": 70},
+            {"id": "p1", "name": "UTS Gasal 2024", "itemModule": "quiz", "score": 50, "maxScore": 100, "percentage": 50},
+        ]
+
+    def rubric_with(uts_score: Any) -> dict[str, Any]:
+        return {
+            "components": [
+                {"id": "uts", "name": "UTS", "category": "uts", "weight": 25, "frequencyNote": "1x", "score": uts_score, "items": []},
+                {"id": "uas", "name": "UAS", "category": "uas", "weight": 30, "frequencyNote": "1x", "score": 70, "items": []},
+            ]
+        }
+
+    by_id = lambda items: {item["id"]: item for item in items}  # noqa: E731
+
+    # Unchanged combined score (87.82): bag items must not be flattened.
+    unchanged = by_id(_sync_rubric_scores_to_grade_items(rubric_with(87.82), make_items()))
+    assert unchanged["a1"]["score"] == 68.79
+    assert unchanged["a2"]["score"] == 12
+
+    # Edited exam score distributes its percentage to every UTS bag item;
+    # UAS and past-year noise items stay untouched.
+    edited = by_id(_sync_rubric_scores_to_grade_items(rubric_with(90), make_items()))
+    assert edited["a1"]["score"] == 72.0
+    assert edited["a1"]["percentage"] == 90
+    assert edited["a2"]["score"] == 10.8
+    assert edited["a2"]["percentage"] == 90
+    assert edited["u1"]["score"] == 70
+    assert edited["p1"]["score"] == 50
+
+    # Clearing the exam component clears its bag items only.
+    cleared = by_id(_sync_rubric_scores_to_grade_items(rubric_with(None), make_items()))
+    assert cleared["a1"]["score"] is None
+    assert cleared["a2"]["percentage"] is None
+    assert cleared["u1"]["score"] == 70

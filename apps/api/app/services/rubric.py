@@ -623,19 +623,43 @@ def generate_default_sub_items(
     ]
 
 
-_PRACTICE_OR_NOISE_TITLE_PATTERNS: tuple[re.Pattern[str], ...] = (
+# Hard noise: dropped even when the LMS item carries a score (latihan /
+# past-year exam copies are deliberately excluded from the rubric).
+_HARD_PRACTICE_OR_NOISE_TITLE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"\b(latihan|pemanasan|try\s*out|tryout|simulasi|mock|contoh|belajar\s+mandiri|exercise|practice)\b",
         re.IGNORECASE,
     ),
     re.compile(r"from\s+slide", re.IGNORECASE),
-    re.compile(r"tito(\s+harland)?", re.IGNORECASE),
-    re.compile(r"\blab\s*0?\d+\s*[-\u2013\u2014]\s*[a-z]{3,}", re.IGNORECASE),
     re.compile(r"\[kelas\s+[a-z]{1,2}\]", re.IGNORECASE),
     re.compile(r"\bkelas\s+[a-h]\b.*\b(?:latihan|due)\b", re.IGNORECASE),
     re.compile(r"\b(?:uts|uas)\s+(?:(?:gasal|genap)\s+)?202[0-5]\b", re.IGNORECASE),
     re.compile(r"^quiz\s+[12]\s*[:\u2013\u2014-]\s*.*feb\s+2026", re.IGNORECASE),
 )
+
+# Soft noise: name shapes that usually denote per-student/practice copies
+# ("Lab 09-Tito", "Lab 09 - Andi"). Dropped only while ungraded; a graded
+# lab item with such a name is a real score and must survive.
+_SOFT_PRACTICE_OR_NOISE_TITLE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"tito(\s+harland)?", re.IGNORECASE),
+    re.compile(r"\blab\s*0?\d+\s*[-\u2013\u2014]\s*[a-z]{3,}", re.IGNORECASE),
+)
+
+_PRACTICE_OR_NOISE_TITLE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    _HARD_PRACTICE_OR_NOISE_TITLE_PATTERNS + _SOFT_PRACTICE_OR_NOISE_TITLE_PATTERNS
+)
+
+
+def _matches_hard_practice_title_pattern(name: str) -> bool:
+    return any(
+        pattern.search(name) for pattern in _HARD_PRACTICE_OR_NOISE_TITLE_PATTERNS
+    )
+
+
+def _matches_soft_practice_title_pattern(name: str) -> bool:
+    return any(
+        pattern.search(name) for pattern in _SOFT_PRACTICE_OR_NOISE_TITLE_PATTERNS
+    )
 
 
 def _matches_practice_title_pattern(name: str) -> bool:
@@ -645,12 +669,20 @@ def _matches_practice_title_pattern(name: str) -> bool:
 def is_practice_or_non_graded_item(
     name: str,
     item_module: str | None = None,
+    has_score: bool = False,
 ) -> bool:
-    """Return True for practice, ungraded module, section-specific, or past-year noise items."""
+    """Return True for practice, ungraded module, section-specific, or past-year noise items.
+
+    Hard patterns always count as practice. Soft patterns (lab items with
+    a name suffix) only count while the item has no score -- a graded lab
+    is a real grade regardless of its display name.
+    """
     mod = (item_module or "").strip().lower()
     if mod and mod in _NON_ASSESSMENT_LMS_MODULES:
         return True
-    return _matches_practice_title_pattern(name)
+    if _matches_hard_practice_title_pattern(name):
+        return True
+    return _matches_soft_practice_title_pattern(name) and not has_score
 
 
 def is_single_item_exam_component(component: Any) -> bool:
@@ -685,7 +717,9 @@ def filter_meaningful_lms_grade_items(
 
     for item in items:
         name = str(item.get("name", ""))
-        if _matches_practice_title_pattern(name):
+        if _matches_hard_practice_title_pattern(name):
+            continue
+        if _matches_soft_practice_title_pattern(name) and _is_ungraded_lms_item(item):
             continue
 
         if _is_ungraded_lms_item(item):
@@ -1028,10 +1062,120 @@ def hydrate_rubric_with_lms_items(
     }
 
 
+def _refresh_name_key(raw: str) -> str:
+    lowered = re.sub(r"(?:[^\w\s]|_)+", " ", raw.lower())
+    return re.sub(r"\s+", " ", lowered).strip()
+
+
+def _refresh_stem_key(name_key: str) -> tuple[str, int] | None:
+    match = re.search(
+        r"\b(pre class quiz|tugas individu|tugas kelompok|tugas mandiri|lab|kuis|quiz|tugas|tm|pr)\s*(\d+)\b",
+        name_key,
+    )
+    if match is None:
+        return None
+    kind = match.group(1)
+    if kind == "quiz":
+        kind = "kuis"
+    return (kind, int(match.group(2)))
+
+
+def refresh_rubric_scores_from_grade_items(
+    rubric: CourseRubric | Mapping[str, Any],
+    lms_grade_items: Sequence[Any],
+) -> dict[str, Any]:
+    """Refresh a *stored* rubric's scores from current LMS grade items.
+
+    Stored rubrics are otherwise frozen: sync updates grade items but not
+    ``rubric_json``, so newly graded labs never appear and removed grades
+    linger. This overlay keeps the stored structure (including manual
+    sub-items) while:
+
+    - updating every sub-item already linked via ``lmsGradeItemId`` to the
+      grade item's current percentage (``None`` when now ungraded),
+    - linking still-unlinked planned slots to a matched grade item in the
+      same component by exact normalized name or kind+number stem, and
+    - recomputing single-exam (UTS/UAS) component scores from their
+      matched grade items.
+
+    Manual gradeMode rubrics are returned unchanged (their scores are the
+    source of truth by definition).
+    """
+    cloned = clone_rubric(rubric)
+    if cloned.get("gradeMode") == "manual":
+        return cloned
+    grade_items = [_to_dict(item) for item in lms_grade_items]
+    if not grade_items:
+        return cloned
+
+    pct_by_id: dict[str, float | None] = {}
+    for item in grade_items:
+        item_id = item.get("id")
+        if item_id is None:
+            continue
+        key = str(item_id)
+        pct = _extract_lms_pct(item)
+        if key not in pct_by_id or (pct_by_id[key] is None and pct is not None):
+            pct_by_id[key] = pct
+
+    matched_map = match_lms_grade_items_to_components(
+        cloned["components"], grade_items
+    )
+    linked_ids = {
+        str(sub.get("lmsGradeItemId"))
+        for component in cloned["components"]
+        for sub in (component.get("items") or [])
+        if sub.get("lmsGradeItemId")
+    }
+
+    for component in cloned["components"]:
+        matched = matched_map.get(str(component["id"]), [])
+        if is_single_item_exam_component(component):
+            component["score"] = _resolve_combined_exam_score(
+                matched, component.get("score")
+            )
+            continue
+        for sub in component.get("items") or []:
+            linked_id = sub.get("lmsGradeItemId")
+            if linked_id:
+                if str(linked_id) in pct_by_id:
+                    sub["score"] = pct_by_id[str(linked_id)]
+                continue
+            # Unlinked planned slot: try to adopt a matched grade item from
+            # this component by exact name, then kind+number stem.
+            sub_key = _refresh_name_key(str(sub.get("name") or ""))
+            sub_stem = _refresh_stem_key(sub_key)
+            adopted: dict[str, Any] | None = None
+            for item in matched:
+                item_id = str(item.get("id"))
+                if item_id in linked_ids:
+                    continue
+                item_key = _refresh_name_key(str(item.get("name") or ""))
+                if item_key == sub_key:
+                    adopted = item
+                    break
+                if adopted is None and sub_stem is not None and (
+                    _refresh_stem_key(item_key) == sub_stem
+                ):
+                    adopted = item
+            if adopted is not None:
+                adopted_id = str(adopted.get("id"))
+                sub["lmsGradeItemId"] = adopted_id
+                sub["score"] = _extract_lms_pct(adopted)
+                linked_ids.add(adopted_id)
+    return cloned
+
+
 def resolve_effective_rubric(course: Any) -> dict[str, Any]:
     rubric = _get_attr_or_key(course, "rubric", "rubric")
     if rubric is not None:
-        return clone_rubric(rubric)
+        cloned = clone_rubric(rubric)
+        stored_items = (
+            _get_attr_or_key(course, "lmsGradeItems", "lms_grade_items", None) or []
+        )
+        if stored_items:
+            return refresh_rubric_scores_from_grade_items(cloned, stored_items)
+        return cloned
     name = str(_get_attr_or_key(course, "name", "name", ""))
     code = str(_get_attr_or_key(course, "code", "code", ""))
     lms_grade_items = _get_attr_or_key(course, "lmsGradeItems", "lms_grade_items", []) or []

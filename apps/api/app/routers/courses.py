@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 import sqlite3
 import time
 import uuid
@@ -26,7 +27,9 @@ from app.services.gpa import (
     resolve_course_grade,
 )
 from app.services.rubric import (
+    _matches_hard_practice_title_pattern,
     evaluate_course_rubric,
+    is_single_item_exam_component,
     validate_course_rubric,
     validate_lms_grade_items,
 )
@@ -121,11 +124,13 @@ def _sync_rubric_scores_to_grade_items(
     ``maxScore`` itself is never changed. Returns a new list; the input
     is not mutated.
 
-    Limitation: single-item exam components (UTS/UAS) carry their score
-    on ``component.score`` with ``items == []`` and no per-item LMS link,
-    so their edits intentionally do NOT rewrite grade items here. The
-    frontend exam collapse aggregates grade items and a resync would
-    overwrite them anyway; only explicitly linked sub-items sync back.
+    Single-item exam components (UTS/UAS) carry their score on
+    ``component.score`` with ``items == []`` and no per-item LMS link, so
+    their matched grade items (same exam kind in the name, excluding hard
+    practice/past-year noise) each receive that percentage -- setting the
+    same pct on every bag keeps their raw-weighted combination equal to
+    the component score. The next LMS sync overwrites these from Moodle,
+    which remains the source of truth.
     """
     synced = copy.deepcopy(grade_items)
     if not synced:
@@ -141,6 +146,89 @@ def _sync_rubric_scores_to_grade_items(
 
     for component in rubric_dict.get("components") or []:
         if not isinstance(component, dict):
+            continue
+        if is_single_item_exam_component(component):
+            category = str(component.get("category") or "").strip().lower()
+            exam_pattern = (
+                r"\buts\b|ujian\s+tengah"
+                if category == "uts"
+                else r"\buas\b|ujian\s+akhir"
+            )
+            comp_score = component.get("score")
+            matched_targets = [
+                target
+                for target in synced
+                if isinstance(target, dict)
+                and re.search(
+                    exam_pattern, str(target.get("name") or ""), re.IGNORECASE
+                )
+                and not _matches_hard_practice_title_pattern(
+                    str(target.get("name") or "")
+                )
+            ]
+            if isinstance(comp_score, (int, float)) and not isinstance(
+                comp_score, bool
+            ):
+                # Skip when the component score is just the current
+                # combination of the bag items (unrelated rubric edits
+                # must not flatten per-bag percentages).
+                graded_raw = [
+                    (
+                        float(t.get("score")),
+                        float(t.get("maxScore", t.get("max_score"))),
+                    )
+                    for t in matched_targets
+                    if isinstance(t.get("score"), (int, float))
+                    and isinstance(
+                        t.get("maxScore", t.get("max_score")), (int, float)
+                    )
+                    and float(t.get("maxScore", t.get("max_score"))) > 0
+                ]
+                graded_pcts = [
+                    float(t.get("percentage"))
+                    for t in matched_targets
+                    if isinstance(t.get("percentage"), (int, float))
+                ]
+                current_combined: float | None = None
+                if graded_raw and len(graded_raw) == len(
+                    [
+                        t
+                        for t in matched_targets
+                        if isinstance(t.get("score"), (int, float))
+                    ]
+                ):
+                    total_max = sum(m for _, m in graded_raw)
+                    if total_max > 0:
+                        current_combined = (
+                            sum(s for s, _ in graded_raw) / total_max * 100.0
+                        )
+                elif graded_pcts:
+                    current_combined = sum(graded_pcts) / len(graded_pcts)
+                if current_combined is not None and (
+                    abs(float(comp_score) - current_combined) < 0.011
+                ):
+                    continue
+            for target in matched_targets:
+                if comp_score is None:
+                    target["score"] = None
+                    target["percentage"] = None
+                    continue
+                if isinstance(comp_score, bool) or not isinstance(
+                    comp_score, (int, float)
+                ):
+                    continue
+                pct_value = float(comp_score)
+                max_score = target.get("maxScore", target.get("max_score"))
+                if (
+                    isinstance(max_score, (int, float))
+                    and not isinstance(max_score, bool)
+                    and math.isfinite(max_score)
+                    and max_score > 0
+                ):
+                    target["score"] = round(pct_value / 100.0 * float(max_score), 2)
+                else:
+                    target["score"] = pct_value
+                target["percentage"] = pct_value
             continue
         for sub_item in component.get("items") or []:
             if not isinstance(sub_item, dict):

@@ -299,7 +299,7 @@ function collapseExamDuplicatesPerCourse(
   const buckets = new Map<string, UnifiedLocalTask[]>();
 
   for (const task of tasks) {
-    if (isPracticeOrNonGradedItem(task.title, task.itemModule)) continue;
+    if (isPracticeOrNonGradedItem(task.title, task.itemModule, task.score !== null)) continue;
     const examKind = detectExamKind(task.title);
     if (!examKind) continue;
     const courseKey =
@@ -387,7 +387,7 @@ function collapseExamDuplicatesPerCourse(
   const emittedBuckets = new Set<string>();
   const result: UnifiedLocalTask[] = [];
   for (const task of tasks) {
-    if (isPracticeOrNonGradedItem(task.title, task.itemModule)) {
+    if (isPracticeOrNonGradedItem(task.title, task.itemModule, task.score !== null)) {
       result.push(task);
       continue;
     }
@@ -424,6 +424,175 @@ function normalizeTaskTitleKey(rawTitle: string): string {
     .replace(/[^\p{L}\p{N}\s]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+const TASK_STEM_KIND_PATTERN =
+  "(pre class quiz|tugas individu|tugas kelompok|tugas mandiri|lab|kuis|quiz|tugas|tm|pr)";
+
+function taskTitleStems(titleKey: string): Array<{ kind: string; num: number }> {
+  const stems: Array<{ kind: string; num: number }> = [];
+  for (const match of titleKey.matchAll(
+    new RegExp(`\\b${TASK_STEM_KIND_PATTERN}\\s*(\\d+)\\b`, "g")
+  )) {
+    stems.push({
+      kind: match[1] === "quiz" ? "kuis" : match[1],
+      num: Number.parseInt(match[2], 10),
+    });
+  }
+  return stems;
+}
+
+function isCombinedMultiItemTitle(titleKey: string): boolean {
+  if (
+    new RegExp(`\\b${TASK_STEM_KIND_PATTERN}\\s+\\d+\\s+\\d+\\b`).test(titleKey)
+  ) {
+    return true;
+  }
+  return new Set(taskTitleStems(titleKey).map((s) => `${s.kind}:${s.num}`)).size > 1;
+}
+
+function parseAssignmentInstance(lmsAssignmentId: string | null | undefined): {
+  module: string;
+  instanceId: string;
+} | null {
+  if (!lmsAssignmentId) return null;
+  if (lmsAssignmentId.startsWith("quiz-")) {
+    return { module: "quiz", instanceId: lmsAssignmentId.slice("quiz-".length) };
+  }
+  if (/^\d+$/.test(lmsAssignmentId)) {
+    return { module: "assign", instanceId: lmsAssignmentId };
+  }
+  return null;
+}
+
+function moduleCompatible(itemModule: string | null | undefined, expected: string): boolean {
+  if (!expected) return true;
+  const mod = (itemModule ?? "").trim().toLowerCase();
+  return mod === "" || mod === expected;
+}
+
+function pickGradedItem(
+  candidates: ReadonlyArray<LmsGradeItem>
+): LmsGradeItem | undefined {
+  let best: LmsGradeItem | undefined;
+  for (const candidate of candidates) {
+    if (!best || (best.score === null && candidate.score !== null)) {
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+/**
+ * Mirror of the backend `find_matching_grade_item` tiers: stored link →
+ * synthetic gradequiz/gradeassign id → Moodle instance (itemInstance) →
+ * legacy grade-item id → exact normalized title → word-boundary prefix
+ * (either direction) → kind+number stem. Combined/range titles are
+ * rejected after the exact tier.
+ */
+function findGradeItemForAssignment(
+  assignment: Assignment,
+  candidates: ReadonlyArray<LmsGradeItem>
+): LmsGradeItem | undefined {
+  const items = candidates.filter(
+    (item) => normalizeTaskTitleKey(item.name) !== "course total"
+  );
+  if (items.length === 0) return undefined;
+
+  const assignmentId = assignment.lmsAssignmentId ?? "";
+  const expectedModule = assignmentId.startsWith("quiz-")
+    ? "quiz"
+    : assignmentId.startsWith("gradeassign-")
+      ? "assign"
+      : /^\d+$/.test(assignmentId)
+        ? "assign"
+        : "";
+
+  if (assignment.lmsGradeItemId) {
+    const hit = pickGradedItem(
+      items.filter((item) => String(item.id) === assignment.lmsGradeItemId)
+    );
+    if (hit) return hit;
+  }
+
+  for (const prefix of ["gradequiz-", "gradeassign-"] as const) {
+    if (assignmentId.startsWith(prefix)) {
+      const suffix = assignmentId.slice(prefix.length);
+      const hit = pickGradedItem(
+        items.filter((item) => String(item.id) === suffix)
+      );
+      if (hit) return hit;
+      break;
+    }
+  }
+
+  const instance = parseAssignmentInstance(assignmentId);
+  if (instance) {
+    const hit = pickGradedItem(
+      items.filter(
+        (item) =>
+          item.itemInstance !== undefined &&
+          item.itemInstance !== null &&
+          String(item.itemInstance) === instance.instanceId &&
+          moduleCompatible(item.itemModule, expectedModule)
+      )
+    );
+    if (hit) return hit;
+  }
+
+  if (assignmentId) {
+    const hit = pickGradedItem(
+      items.filter((item) => String(item.id) === assignmentId)
+    );
+    if (hit) return hit;
+  }
+
+  const titleKey = normalizeTaskTitleKey(assignment.title);
+  if (!titleKey) return undefined;
+
+  const exact = pickGradedItem(
+    items.filter((item) => normalizeTaskTitleKey(item.name) === titleKey)
+  );
+  if (exact) return exact;
+
+  if (isCombinedMultiItemTitle(titleKey)) return undefined;
+
+  let bestOverlap = -1;
+  const prefixCandidates: LmsGradeItem[] = [];
+  for (const item of items) {
+    if (!moduleCompatible(item.itemModule, expectedModule)) continue;
+    const nameKey = normalizeTaskTitleKey(item.name);
+    if (!nameKey) continue;
+    let overlap = -1;
+    if (titleKey.startsWith(`${nameKey} `)) overlap = nameKey.length;
+    else if (nameKey.startsWith(`${titleKey} `)) overlap = titleKey.length;
+    if (overlap > bestOverlap) {
+      bestOverlap = overlap;
+      prefixCandidates.length = 0;
+      prefixCandidates.push(item);
+    } else if (overlap === bestOverlap && overlap >= 0) {
+      prefixCandidates.push(item);
+    }
+  }
+  const prefixHit = pickGradedItem(prefixCandidates);
+  if (prefixHit) return prefixHit;
+
+  const stems = taskTitleStems(titleKey);
+  if (stems.length > 0) {
+    const wanted = stems[0];
+    return pickGradedItem(
+      items.filter((item) => {
+        if (!moduleCompatible(item.itemModule, expectedModule)) return false;
+        const itemStems = taskTitleStems(normalizeTaskTitleKey(item.name));
+        return (
+          itemStems.length > 0 &&
+          itemStems[0].kind === wanted.kind &&
+          itemStems[0].num === wanted.num
+        );
+      })
+    );
+  }
+  return undefined;
 }
 
 function inferLocalTaskCategory(
@@ -635,7 +804,6 @@ function AssignmentsPage() {
     const rawAssignments = assignmentsQuery.data?.assignments ?? [];
     const courseById = new Map<string, Course>();
     const courseByName = new Map<string, Course>();
-    const gradeMapByCourseId = new Map<string, Map<string, LmsGradeItem>>();
     const gradebookCandidatesByCourseId = new Map<string, LmsGradeItem[]>();
 
     for (const course of activeLocalCourses) {
@@ -644,20 +812,11 @@ function AssignmentsPage() {
 
       const candidates = getAssignmentGradebookCandidates(course.lmsGradeItems);
       gradebookCandidatesByCourseId.set(course.id, candidates);
-
-      const itemMap = new Map<string, LmsGradeItem>();
-      for (const item of candidates) {
-        const key = normalizeTaskTitleKey(item.name);
-        if (!key) continue;
-        const existing = itemMap.get(key);
-        if (!existing || (existing.score === null && item.score !== null)) {
-          itemMap.set(key, item);
-        }
-      }
-      gradeMapByCourseId.set(course.id, itemMap);
     }
 
     const seenCourseTitleKeys = new Set<string>();
+    const matchedGradeItemKeys = new Set<string>();
+    const assignmentInstanceKeys = new Set<string>();
     const combined: UnifiedLocalTask[] = [];
 
     for (const assignment of rawAssignments) {
@@ -670,9 +829,21 @@ function AssignmentsPage() {
 
       if (matchedCourse && titleKey) {
         seenCourseTitleKeys.add(`${matchedCourse.id}::${titleKey}`);
-        matchedGradeItem = gradeMapByCourseId
-          .get(matchedCourse.id)
-          ?.get(titleKey);
+        matchedGradeItem = findGradeItemForAssignment(
+          assignment,
+          gradebookCandidatesByCourseId.get(matchedCourse.id) ?? []
+        );
+        if (matchedGradeItem) {
+          matchedGradeItemKeys.add(
+            `${matchedCourse.id}::${matchedGradeItem.id}`
+          );
+        }
+        const instance = parseAssignmentInstance(assignment.lmsAssignmentId);
+        if (instance) {
+          assignmentInstanceKeys.add(
+            `${matchedCourse.id}::${instance.module}:${instance.instanceId}`
+          );
+        }
       }
 
       // Prefer the LIVE matched grade item (course.lmsGradeItems) —
@@ -719,6 +890,18 @@ function AssignmentsPage() {
         if (seenCourseTitleKeys.has(dedupeKey)) {
           return;
         }
+        if (matchedGradeItemKeys.has(`${course.id}::${item.id}`)) {
+          return;
+        }
+        if (
+          item.itemInstance !== undefined &&
+          item.itemInstance !== null &&
+          assignmentInstanceKeys.has(
+            `${course.id}::${(item.itemModule ?? "").trim().toLowerCase()}:${String(item.itemInstance)}`
+          )
+        ) {
+          return;
+        }
         seenCourseTitleKeys.add(dedupeKey);
 
         const hasScore = item.score !== null && Number.isFinite(item.score);
@@ -746,7 +929,7 @@ function AssignmentsPage() {
     let hiddenCount = 0;
     const nonPractice: UnifiedLocalTask[] = [];
     for (const task of combined) {
-      if (isPracticeOrNonGradedItem(task.title, task.itemModule)) {
+      if (isPracticeOrNonGradedItem(task.title, task.itemModule, task.score !== null)) {
         hiddenCount += 1;
       } else {
         nonPractice.push(task);
@@ -1166,7 +1349,11 @@ function AssignmentsPage() {
     const isGradebook = localItem?.kind === "gradebook";
     const isPracticeItem =
       localItem !== null &&
-      isPracticeOrNonGradedItem(localItem.title, localItem.itemModule);
+      isPracticeOrNonGradedItem(
+        localItem.title,
+        localItem.itemModule,
+        localItem.score !== null
+      );
     const isUnreleased = demoItem?.gradingState === "unreleased";
     const urgency =
       isUnreleased || isGradebook ? null : getDeadlineUrgency(task, nowMs);

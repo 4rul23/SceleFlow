@@ -96,6 +96,8 @@ export const assignmentSchema = z.object({
   status: assignmentStatusSchema,
   source: dataSourceSchema,
   lmsAssignmentId: z.string().nullable(),
+  // Persisted link to the matched grade item (see backend DTO).
+  lmsGradeItemId: z.string().nullable().optional(),
   lmsUrl: z.string().nullable(),
   // Read-only mirror of the matched SCELE grade item (same source that
   // feeds the course rubric/IPK) — never an independent input.

@@ -543,23 +543,96 @@ def _is_course_total_grade_item(item: Mapping[str, Any]) -> bool:
     return bool(name) and normalize_task_title_key(str(name)) == "course total"
 
 
+def _item_module_of(item: Mapping[str, Any]) -> str:
+    raw = item.get("itemModule") or item.get("item_module")
+    return str(raw).strip().lower() if isinstance(raw, str) else ""
+
+
+def _expected_module_for_assignment(assignment_id: str) -> str:
+    if assignment_id.startswith("quiz-") or assignment_id.startswith("gradequiz-"):
+        return "quiz"
+    if assignment_id.startswith("gradeassign-"):
+        return "assign"
+    if assignment_id.isdigit():
+        # Plain numeric ids are mod_assign instance ids in this system.
+        return "assign"
+    return ""
+
+
+def _module_compatible(item_module: str, expected_module: str) -> bool:
+    if not expected_module or not item_module:
+        return True
+    return item_module == expected_module
+
+
+_STEM_KIND_PATTERN = (
+    r"(pre class quiz|tugas individu|tugas kelompok|tugas mandiri|"
+    r"lab|kuis|quiz|tugas|tm|pr)"
+)
+
+
+def _stem_kind_canonical(raw_kind: str) -> str:
+    kind = re.sub(r"\s+", " ", raw_kind.strip().lower())
+    if kind == "quiz":
+        return "kuis"
+    return kind
+
+
+def _title_stems(title_key: str) -> list[tuple[str, int]]:
+    """All (kind, number) stems in a normalized title, e.g. lab 1, kuis 2."""
+    return [
+        (_stem_kind_canonical(kind), int(num))
+        for kind, num in re.findall(rf"\b{_STEM_KIND_PATTERN}\s*(\d+)\b", title_key)
+    ]
+
+
+def _is_combined_multi_item_title(title_key: str) -> bool:
+    """True for range/composite titles covering several graded items.
+
+    Examples: "lab 00 09 lengkap ...", "tugas individu 1 4 ...",
+    "praktikum lab 1 6 tugas mandiri 1 4". A single score mirror cannot
+    represent those; exact-title matches above still win, but prefix/stem
+    tiers must not pick just the first item.
+    """
+    if re.search(rf"\b{_STEM_KIND_PATTERN}\s+(\d+)\s+(\d+)\b", title_key):
+        return True
+    return len(set(_title_stems(title_key))) > 1
+
+
 def find_matching_grade_item(
     lms_assignment_id: Any,
     title: Any,
     grade_items: Any,
+    lms_grade_item_id: Any = None,
 ) -> Mapping[str, Any] | None:
     """Find the SCELE grade item mirroring an assignment (single matcher).
 
-    Used in the adapter when assembling synced assignments and in
-    ``sync_service`` at persist time. ``grade_items`` must already be scoped
-    to the assignment's own course. Rules, in order:
+    Used in the adapter when assembling synced assignments, in
+    ``sync_service`` at persist time, and for live DTO resolution.
+    ``grade_items`` must already be scoped to the assignment's own course.
+    Rules, in order:
 
-    1. ID match: for ``gradequiz-<id>`` the grade item id equal to the
-       suffix, otherwise a grade item id exactly equal to
-       ``lms_assignment_id``.
-    2. Normalized-title match (``normalize_task_title_key``), preferring a
-       graded item (``score is not None``) when duplicate keys exist.
+    0. Stored link: ``lms_grade_item_id`` equals the grade item id (the
+       link persisted at sync time; also ``manual:<assignmentId>``).
+    1. Synthetic-id match: ``gradequiz-<id>`` / ``gradeassign-<id>`` grade
+       item id equal to the suffix.
+    2. Instance match (name-proof): the assignment instance id parsed from
+       ``lms_assignment_id`` (``quiz-<id>``, plain numeric assign id)
+       equals the grade item's ``itemInstance`` within a compatible
+       ``itemModule``. This is what keeps dynamic lab titles connected.
+    3. Grade-item-id match: grade item id exactly equal to
+       ``lms_assignment_id`` (legacy/synthetic records).
+    4. Exact normalized-title match (``normalize_task_title_key``),
+       preferring a graded item (``score is not None``).
+    5. Word-boundary prefix match, either direction (longest overlap wins,
+       graded breaks ties) -- handles long assignment titles such as
+       "Kuis 1 DDP 1 (...)"/"UTS Dasar-Dasar Pemrograman 1" and grade-item
+       names carrying a suffix such as "Lab 09 Tito".
+    6. Stem match: first (kind, number) stem equal, ignoring zero padding
+       ("Lab 1" == "Lab 01"), within a compatible module.
 
+    Combined/range titles (one assignment covering several grade items)
+    are rejected by tiers 5-6: no single score can mirror them.
     "Course total" items are skipped defensively (the extractor already
     drops ``itemtype`` course/category items). Returned ``score`` /
     ``maxScore`` are the raw graderaw/grademax values stored on the grade
@@ -575,37 +648,139 @@ def find_matching_grade_item(
     if not items:
         return None
 
+    def _prefer_graded(
+        candidates: list[Mapping[str, Any]],
+    ) -> Mapping[str, Any] | None:
+        best: Mapping[str, Any] | None = None
+        for candidate in candidates:
+            if best is None or (
+                best.get("score") is None and candidate.get("score") is not None
+            ):
+                best = candidate
+        return best
+
     assignment_id = str(lms_assignment_id).strip() if lms_assignment_id else ""
-    candidate_ids: list[str] = []
-    if assignment_id.startswith("gradequiz-"):
-        suffix = assignment_id[len("gradequiz-") :].strip()
-        if suffix:
-            candidate_ids.append(suffix)
+
+    # 0. Persisted link.
+    stored_grade_item_id = (
+        str(lms_grade_item_id).strip() if lms_grade_item_id else ""
+    )
+    if stored_grade_item_id:
+        hit = _prefer_graded(
+            [
+                item
+                for item in items
+                if item.get("id") is not None
+                and str(item.get("id")) == stored_grade_item_id
+            ]
+        )
+        if hit is not None:
+            return hit
+
+    # 1. Synthetic backfill ids encode the grade item id directly.
+    for prefix in ("gradequiz-", "gradeassign-"):
+        if assignment_id.startswith(prefix):
+            suffix = assignment_id[len(prefix) :].strip()
+            if suffix:
+                hit = _prefer_graded(
+                    [
+                        item
+                        for item in items
+                        if item.get("id") is not None
+                        and str(item.get("id")) == suffix
+                    ]
+                )
+                if hit is not None:
+                    return hit
+            break
+
+    expected_module = _expected_module_for_assignment(assignment_id)
+
+    # 2. Instance match (itemmodule + iteminstance), name-proof.
+    instance_id = ""
+    if assignment_id.startswith("quiz-"):
+        instance_id = assignment_id[len("quiz-") :].strip()
+    elif assignment_id.isdigit():
+        instance_id = assignment_id
+    if instance_id:
+        hit = _prefer_graded(
+            [
+                item
+                for item in items
+                if item.get("itemInstance") is not None
+                and str(item.get("itemInstance")) == instance_id
+                and _module_compatible(_item_module_of(item), expected_module)
+            ]
+        )
+        if hit is not None:
+            return hit
+
+    # 3. Legacy exact grade-item-id match.
     if assignment_id:
-        candidate_ids.append(assignment_id)
-    for candidate_id in candidate_ids:
-        for item in items:
-            item_id = item.get("id")
-            if item_id is not None and str(item_id) == candidate_id:
-                return item
+        hit = _prefer_graded(
+            [
+                item
+                for item in items
+                if item.get("id") is not None
+                and str(item.get("id")) == assignment_id
+            ]
+        )
+        if hit is not None:
+            return hit
 
     title_key = normalize_task_title_key(
         str(title) if isinstance(title, str) else None
     )
     if not title_key:
         return None
-    matched: Mapping[str, Any] | None = None
-    for item in items:
+
+    def _name_key(item: Mapping[str, Any]) -> str:
         item_name = item.get("name")
-        if normalize_task_title_key(
+        return normalize_task_title_key(
             item_name if isinstance(item_name, str) else None
-        ) != title_key:
+        )
+
+    # 4. Exact normalized title.
+    hit = _prefer_graded([item for item in items if _name_key(item) == title_key])
+    if hit is not None:
+        return hit
+
+    # Combined/range titles cover several grade items; a single mirror
+    # score would silently misrepresent them.
+    if _is_combined_multi_item_title(title_key):
+        return None
+
+    # 5. Word-boundary prefix, either direction; longest overlap wins.
+    prefix_candidates: list[tuple[int, Mapping[str, Any]]] = []
+    for item in items:
+        if not _module_compatible(_item_module_of(item), expected_module):
             continue
-        if matched is None or (
-            matched.get("score") is None and item.get("score") is not None
-        ):
-            matched = item
-    return matched
+        name_key = _name_key(item)
+        if not name_key:
+            continue
+        if title_key.startswith(name_key + " "):
+            prefix_candidates.append((len(name_key), item))
+        elif name_key.startswith(title_key + " "):
+            prefix_candidates.append((len(title_key), item))
+    if prefix_candidates:
+        max_overlap = max(overlap for overlap, _ in prefix_candidates)
+        return _prefer_graded(
+            [item for overlap, item in prefix_candidates if overlap == max_overlap]
+        )
+
+    # 6. Stem match (kind + number, zero-padding insensitive).
+    title_stems = _title_stems(title_key)
+    if title_stems:
+        wanted = title_stems[0]
+        return _prefer_graded(
+            [
+                item
+                for item in items
+                if _module_compatible(_item_module_of(item), expected_module)
+                and _title_stems(_name_key(item))[:1] == [wanted]
+            ]
+        )
+    return None
 
 
 def clean_course_name(course: Mapping[str, Any]) -> str:
@@ -714,6 +889,26 @@ def _extract_course_grade_items(
             )
 
         raw_id = item.get("id")
+        # Moodle grade_items.iteminstance is the activity instance id for
+        # mod items (assign/quiz/...). Capturing it gives assignments a
+        # name-proof link to their grade item; absent for manual items.
+        raw_instance = item.get("iteminstance")
+        item_instance: str | None = None
+        if isinstance(raw_instance, bool):
+            item_instance = None
+        elif isinstance(raw_instance, int):
+            item_instance = str(raw_instance)
+        elif isinstance(raw_instance, float) and math.isfinite(raw_instance):
+            item_instance = (
+                str(int(raw_instance)) if raw_instance.is_integer() else str(raw_instance)
+            )
+        elif isinstance(raw_instance, str) and raw_instance.strip():
+            stripped_instance = raw_instance.strip()
+            item_instance = (
+                stripped_instance.lstrip("0") or "0"
+                if stripped_instance.isdigit()
+                else stripped_instance
+            )
         item_module = item.get("itemmodule")
         module_val = (
             item_module.strip()
@@ -734,6 +929,7 @@ def _extract_course_grade_items(
                 ),
                 "name": cleaned_name,
                 "itemModule": module_val,
+                "itemInstance": item_instance,
                 "score": score,
                 "maxScore": max_score,
                 "percentage": percentage,
@@ -1671,16 +1867,20 @@ class SceleAdapter:
                                 ),
                             }
                         else:
+                            # Malformed/failed response: None (not []) so
+                            # sync preserves the stored grade items instead
+                            # of wiping them on a transient failure. A
+                            # successful fetch with no items stays [].
                             grade_data_by_course_id[course_id] = {
                                 "numericScore": None,
-                                "gradeItems": [],
+                                "gradeItems": None,
                             }
                     except SceleAuthError:
                         raise
                     except Exception:
                         grade_data_by_course_id[course_id] = {
                             "numericScore": None,
-                            "gradeItems": [],
+                            "gradeItems": None,
                         }
 
             if active_course_ids:
@@ -1695,9 +1895,11 @@ class SceleAdapter:
             grade_items_by_lms_course_id: dict[str, list[dict[str, Any]]] = {
                 str(course_id): list(grade_data["gradeItems"])
                 for course_id, grade_data in grade_data_by_course_id.items()
+                if isinstance(grade_data.get("gradeItems"), list)
             }
 
             represented_keys: set[str] = set()
+            matched_grade_item_ids_by_course: dict[str, set[str]] = {}
             for record in assignment_records.values():
                 matched_grade_item = find_matching_grade_item(
                     record["lmsAssignmentId"],
@@ -1718,6 +1920,16 @@ class SceleAdapter:
                     if matched_grade_item is not None
                     else None
                 )
+                record["lmsGradeItemId"] = (
+                    str(matched_grade_item.get("id"))
+                    if matched_grade_item is not None
+                    and matched_grade_item.get("id") is not None
+                    else None
+                )
+                if matched_grade_item is not None and record["lmsCourseId"]:
+                    matched_grade_item_ids_by_course.setdefault(
+                        str(record["lmsCourseId"]), set()
+                    ).add(str(matched_grade_item.get("id")))
                 if (
                     matched_grade_item is not None
                     and matched_grade_item.get("score") is not None
@@ -1740,12 +1952,12 @@ class SceleAdapter:
                     else clean_course_name({"id": course_id})
                 )
 
-                for item in grade_data["gradeItems"]:
+                for item in grade_data["gradeItems"] or []:
                     item_module = item.get("itemModule")
-                    if (
-                        not isinstance(item_module, str)
-                        or item_module.lower() != "quiz"
-                    ):
+                    if not isinstance(item_module, str):
+                        continue
+                    module_lower = item_module.lower()
+                    if module_lower not in ("quiz", "assign"):
                         continue
                     norm_title = normalize_event_key(item["name"])
                     if not norm_title:
@@ -1754,8 +1966,19 @@ class SceleAdapter:
                     key = f"{course_id_str}::{norm_title}"
                     if key in represented_keys:
                         continue
+                    if str(item["id"]) in matched_grade_item_ids_by_course.get(
+                        course_id_str, set()
+                    ):
+                        continue
 
-                    lms_assignment_id = f"gradequiz-{item['id']}"
+                    if module_lower == "quiz":
+                        lms_assignment_id = f"gradequiz-{item['id']}"
+                    elif item.get("itemInstance") is not None:
+                        # Same id space as mod_assign records, so a later
+                        # real assignment record dedupes onto this one.
+                        lms_assignment_id = str(item["itemInstance"])
+                    else:
+                        lms_assignment_id = f"gradeassign-{item['id']}"
                     if lms_assignment_id in assignment_records:
                         continue
 
@@ -1772,7 +1995,8 @@ class SceleAdapter:
                         "lmsCourseId": course_id_str,
                         "courseName": course_name,
                         "title": clean_assignment_title(
-                            item["name"], "Kuis SCELE"
+                            item["name"],
+                            "Kuis SCELE" if module_lower == "quiz" else "Tugas SCELE",
                         ),
                         "dueAt": None,
                         "status": (
@@ -1781,6 +2005,7 @@ class SceleAdapter:
                         "lmsUrl": None,
                         "score": matched_grade_item.get("score"),
                         "maxScore": matched_grade_item.get("maxScore"),
+                        "lmsGradeItemId": str(item["id"]),
                     }
                     represented_keys.add(key)
 

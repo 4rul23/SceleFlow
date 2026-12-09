@@ -93,6 +93,11 @@ class LmsGradeItem(CamelModel):
     id: str
     name: str
     item_module: str | None = Field(default=None, alias="itemModule")
+    # Moodle grade_items.iteminstance: activity instance id for mod items
+    # (assign/quiz/...). This is the name-proof link between a synced
+    # assignment (whose lmsAssignmentId is the instance id) and its grade
+    # item; absent for manual/calculated items.
+    item_instance: str | None = Field(default=None, alias="itemInstance")
     score: float | None = None
     max_score: float | None = Field(default=None, alias="maxScore")
     percentage: float | None = None
@@ -180,6 +185,10 @@ class Assignment(CamelModel):
     status: AssignmentStatus
     source: DataSource
     lms_assignment_id: str | None = Field(default=None, alias="lmsAssignmentId")
+    # Persisted link to the matched grade item (LMS grade item id, or the
+    # synthetic manual:<assignmentId> for manual-score assignments). Lets
+    # resolvers reconnect score<->task by id instead of by title.
+    lms_grade_item_id: str | None = Field(default=None, alias="lmsGradeItemId")
     lms_url: str | None = Field(default=None, alias="lmsUrl")
     # Read-only mirror of the matched SCELE grade item (see sync persistence).
     score: float | None = None

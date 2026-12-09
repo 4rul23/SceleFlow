@@ -456,6 +456,22 @@ def _propagate_manual_assignment_score(
         score=float(score) if score is not None else None,
         max_score=_row_value(assignment, "max_score"),
     )
+    # Persist the synthetic grade-item link (or its removal) on the
+    # assignment row so resolvers reconnect by id, not by title.
+    synthetic_id = f"manual:{assignment_id}"
+    if score is not None and (
+        _fetch_scoped(conn, "courses", str(assignment["course_id"]), owner_id)
+        is not None
+    ):
+        conn.execute(
+            "UPDATE assignments SET lms_grade_item_id = ? WHERE id = ?",
+            (synthetic_id, assignment_id),
+        )
+    elif _row_value(assignment, "lms_grade_item_id") == synthetic_id:
+        conn.execute(
+            "UPDATE assignments SET lms_grade_item_id = NULL WHERE id = ?",
+            (assignment_id,),
+        )
 
 
 def _remove_manual_link(
@@ -479,6 +495,15 @@ def _remove_manual_link(
         title=title,
         mode="remove",
     )
+    # Drop the synthetic link owned by this assignment (course-change
+    # callers re-propagate afterwards, which re-sets it when scored).
+    conn.execute(
+        """
+        UPDATE assignments SET lms_grade_item_id = NULL
+        WHERE id = ? AND lms_grade_item_id = ?
+        """,
+        (assignment_id, f"manual:{assignment_id}"),
+    )
 
 
 def _to_assignment_dto(row: sqlite3.Row) -> dict[str, Any]:
@@ -487,6 +512,9 @@ def _to_assignment_dto(row: sqlite3.Row) -> dict[str, Any]:
     row_keys = row.keys()
     score = row["score"] if "score" in row_keys else None
     max_score = row["max_score"] if "max_score" in row_keys else None
+    lms_grade_item_id = (
+        row["lms_grade_item_id"] if "lms_grade_item_id" in row_keys else None
+    )
 
     # Live resolution (list endpoint only): when the joined course grade
     # items contain a match for this assignment, the live grade item wins
@@ -500,13 +528,18 @@ def _to_assignment_dto(row: sqlite3.Row) -> dict[str, Any]:
         )
         if grade_items is not None:
             matched = find_matching_grade_item(
-                row["lms_assignment_id"], row["title"], grade_items
+                row["lms_assignment_id"],
+                row["title"],
+                grade_items,
+                lms_grade_item_id=lms_grade_item_id,
             )
             if matched is not None:
                 score = matched.get("score")
                 max_score = matched.get(
                     "maxScore", matched.get("max_score")
                 )
+                if matched.get("id") is not None:
+                    lms_grade_item_id = str(matched.get("id"))
 
     return {
         "id": row["id"],
@@ -517,6 +550,7 @@ def _to_assignment_dto(row: sqlite3.Row) -> dict[str, Any]:
         "status": row["status"],
         "source": row["source"],
         "lmsAssignmentId": row["lms_assignment_id"],
+        "lmsGradeItemId": lms_grade_item_id,
         "lmsUrl": row["lms_url"],
         "score": score,
         "maxScore": max_score,

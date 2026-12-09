@@ -58,6 +58,9 @@ export const lmsGradeItemSchema = z.object({
   id: z.string(),
   name: z.string(),
   itemModule: z.string().nullable(),
+  // Moodle grade_items.iteminstance: activity instance id for mod items.
+  // Name-proof link from a synced assignment (instance id) to this item.
+  itemInstance: z.union([z.string(), z.number()]).nullable().optional(),
   score: z.number().nullable(),
   maxScore: z.number().nullable(),
   percentage: z.number().nullable(),
@@ -627,35 +630,54 @@ const NON_ASSESSMENT_LMS_MODULES = new Set([
   "resource",
 ]);
 
-const PRACTICE_OR_NOISE_TITLE_PATTERNS: ReadonlyArray<RegExp> = [
+// Hard noise: dropped even when the LMS item carries a score (latihan /
+// past-year exam copies are deliberately excluded from the rubric).
+const HARD_PRACTICE_OR_NOISE_TITLE_PATTERNS: ReadonlyArray<RegExp> = [
   /\b(latihan|pemanasan|try\s*out|tryout|simulasi|mock|contoh|belajar\s+mandiri|exercise|practice)\b/i,
   /from\s+slide/i,
-  /tito(\s+harland)?/i,
-  /\blab\s*0?\d+\s*[-\u2013\u2014]\s*[a-z]{3,}/i,
   /\[kelas\s+[a-z]{1,2}\]/i,
   /\bkelas\s+[a-h]\b.*\b(?:latihan|due)\b/i,
   /\b(?:uts|uas)\s+(?:(?:gasal|genap)\s+)?202[0-5]\b/i,
   /^quiz\s+[12]\s*[:\u2013\u2014-]\s*.*feb\s+2026/i,
 ];
 
-function matchesPracticeTitlePattern(name: string): boolean {
-  return PRACTICE_OR_NOISE_TITLE_PATTERNS.some((pattern) =>
+// Soft noise: lab items with a name suffix ("Lab 09-Tito"). Dropped only
+// while ungraded; a graded lab item is a real score regardless of name.
+const SOFT_PRACTICE_OR_NOISE_TITLE_PATTERNS: ReadonlyArray<RegExp> = [
+  /tito(\s+harland)?/i,
+  /\blab\s*0?\d+\s*[-\u2013\u2014]\s*[a-z]{3,}/i,
+];
+
+function matchesHardPracticeTitlePattern(name: string): boolean {
+  return HARD_PRACTICE_OR_NOISE_TITLE_PATTERNS.some((pattern) =>
+    pattern.test(name)
+  );
+}
+
+function matchesSoftPracticeTitlePattern(name: string): boolean {
+  return SOFT_PRACTICE_OR_NOISE_TITLE_PATTERNS.some((pattern) =>
     pattern.test(name)
   );
 }
 
 /**
  * Returns true for practice, ungraded module, section-specific, or past-year LMS noise items.
+ * Hard patterns always count; soft lab-suffix patterns only count while
+ * the item has no score (pass `hasScore` for graded-aware callers).
  */
 export function isPracticeOrNonGradedItem(
   name: string,
-  itemModule?: string | null
+  itemModule?: string | null,
+  hasScore = false
 ): boolean {
   const mod = (itemModule ?? "").trim().toLowerCase();
   if (mod && NON_ASSESSMENT_LMS_MODULES.has(mod)) {
     return true;
   }
-  return matchesPracticeTitlePattern(name);
+  if (matchesHardPracticeTitlePattern(name)) {
+    return true;
+  }
+  return matchesSoftPracticeTitlePattern(name) && !hasScore;
 }
 
 /**
@@ -690,7 +712,13 @@ export function filterMeaningfulLmsGradeItems(
   lmsGradeItems: ReadonlyArray<LmsGradeItem>
 ): LmsGradeItem[] {
   const filtered = lmsGradeItems.filter((item) => {
-    if (matchesPracticeTitlePattern(item.name)) {
+    if (matchesHardPracticeTitlePattern(item.name)) {
+      return false;
+    }
+    if (
+      matchesSoftPracticeTitlePattern(item.name) &&
+      isUngradedLmsItem(item)
+    ) {
       return false;
     }
 
@@ -960,6 +988,115 @@ export function hydrateRubricWithLmsItems(
   };
 }
 
+function refreshNameKey(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function refreshStemKey(
+  nameKey: string
+): { kind: string; num: number } | null {
+  const match =
+    /\b(pre class quiz|tugas individu|tugas kelompok|tugas mandiri|lab|kuis|quiz|tugas|tm|pr)\s*(\d+)\b/.exec(
+      nameKey
+    );
+  if (!match) return null;
+  return {
+    kind: match[1] === "quiz" ? "kuis" : match[1],
+    num: Number.parseInt(match[2], 10),
+  };
+}
+
+/**
+ * Refresh a stored rubric's scores from current LMS grade items without
+ * changing its structure: linked sub-items take the item's current
+ * percentage, unlinked planned slots adopt a matched item by exact name
+ * or kind+number stem, and single-exam components recompute from their
+ * matched items. Manual gradeMode rubrics are returned unchanged.
+ * Mirrors `refresh_rubric_scores_from_grade_items` in the Python API.
+ */
+export function refreshRubricScoresFromGradeItems(
+  rubric: CourseRubric,
+  lmsGradeItems: ReadonlyArray<LmsGradeItem>
+): CourseRubric {
+  const cloned = cloneRubric(rubric);
+  if (cloned.gradeMode === "manual" || lmsGradeItems.length === 0) {
+    return cloned;
+  }
+
+  const pctById = new Map<string, number | null>();
+  for (const item of lmsGradeItems) {
+    const key = String(item.id);
+    const pct = extractLmsPct(item);
+    if (!pctById.has(key) || (pctById.get(key) === null && pct !== null)) {
+      pctById.set(key, pct);
+    }
+  }
+
+  const matchedMap = matchLmsGradeItemsToComponents(
+    cloned.components,
+    lmsGradeItems
+  );
+  const linkedIds = new Set<string>();
+  for (const component of cloned.components) {
+    for (const sub of component.items ?? []) {
+      if (sub.lmsGradeItemId) linkedIds.add(String(sub.lmsGradeItemId));
+    }
+  }
+
+  cloned.components = cloned.components.map((component) => {
+    const matched = matchedMap[component.id] ?? [];
+    if (isSingleItemExamComponent(component)) {
+      return {
+        ...component,
+        score: resolveCombinedExamScore(matched, component.score ?? null),
+      };
+    }
+    const items = (component.items ?? []).map((sub) => {
+      if (sub.lmsGradeItemId) {
+        return pctById.has(String(sub.lmsGradeItemId))
+          ? { ...sub, score: pctById.get(String(sub.lmsGradeItemId)) ?? null }
+          : sub;
+      }
+      const subKey = refreshNameKey(sub.name);
+      const subStem = refreshStemKey(subKey);
+      let adopted: LmsGradeItem | undefined;
+      for (const item of matched) {
+        if (linkedIds.has(String(item.id))) continue;
+        const itemKey = refreshNameKey(item.name);
+        if (itemKey === subKey) {
+          adopted = item;
+          break;
+        }
+        const itemStem = refreshStemKey(itemKey);
+        if (
+          adopted === undefined &&
+          subStem !== null &&
+          itemStem !== null &&
+          itemStem.kind === subStem.kind &&
+          itemStem.num === subStem.num
+        ) {
+          adopted = item;
+        }
+      }
+      if (adopted) {
+        linkedIds.add(String(adopted.id));
+        return {
+          ...sub,
+          lmsGradeItemId: String(adopted.id),
+          score: extractLmsPct(adopted),
+        };
+      }
+      return sub;
+    });
+    return { ...component, items };
+  });
+  return cloned;
+}
+
 export function resolveEffectiveRubric(course: {
   name: string;
   code: string;
@@ -967,7 +1104,10 @@ export function resolveEffectiveRubric(course: {
   lmsGradeItems?: ReadonlyArray<LmsGradeItem>;
 }): CourseRubric {
   if (course.rubric) {
-    return cloneRubric(course.rubric);
+    const cloned = cloneRubric(course.rubric);
+    return course.lmsGradeItems && course.lmsGradeItems.length > 0
+      ? refreshRubricScoresFromGradeItems(cloned, course.lmsGradeItems)
+      : cloned;
   }
   return hydrateRubricWithLmsItems(
     getDefaultCourseRubric(course.name, course.code),
