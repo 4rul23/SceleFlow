@@ -181,6 +181,9 @@ class Assignment(CamelModel):
     source: DataSource
     lms_assignment_id: str | None = Field(default=None, alias="lmsAssignmentId")
     lms_url: str | None = Field(default=None, alias="lmsUrl")
+    # Read-only mirror of the matched SCELE grade item (see sync persistence).
+    score: float | None = None
+    max_score: float | None = Field(default=None, alias="maxScore")
     updated_at: int = Field(alias="updatedAt")
 
 
@@ -192,6 +195,11 @@ class CreateAssignmentInput(CamelModel):
     title: TrimmedStr = Field(min_length=1, max_length=200)
     due_at: TrimmedOptionalStr = Field(default=None, alias="dueAt")
     status: AssignmentStatus = "todo"
+    # Manual-assignment score (ignored for LMS-mirrored assignments).
+    # score > maxScore is allowed (bonus); rubric pct is capped at 100
+    # during propagation while the raw pair is preserved.
+    score: float | None = Field(default=None, ge=0)
+    max_score: float | None = Field(default=None, gt=0, alias="maxScore")
 
 
 class UpdateAssignmentInput(CamelModel):
@@ -202,6 +210,10 @@ class UpdateAssignmentInput(CamelModel):
     title: TrimmedOptionalStr = Field(default=None, min_length=1, max_length=200)
     due_at: TrimmedOptionalStr = Field(default=None, alias="dueAt")
     status: AssignmentStatus | None = None
+    # Absent vs explicit null is distinguished via model_fields_set in the
+    # router: omitting score keeps the stored value, sending null clears it.
+    score: float | None = Field(default=None, ge=0)
+    max_score: float | None = Field(default=None, gt=0, alias="maxScore")
 
     @field_validator("course_name", "title", "status", mode="before")
     @classmethod

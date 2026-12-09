@@ -11,10 +11,12 @@ import uuid
 from typing import Any
 
 from app.db import db_session, ensure_db_schema_ready
+from app.services.demo_account import DEMO_USER_ID
 from app.services.gpa import resolve_course_grade
 from app.services.rubric import infer_default_fasilkom_credits
 from app.services.scele_adapter import (
     SceleAuthError,
+    find_matching_grade_item,
     parse_entry_year_from_npm,
     scele_adapter,
 )
@@ -83,10 +85,15 @@ async def _run_scele_sync(user_id: str | None = None) -> dict[str, Any]:
 
         with db_session() as conn:
             existing_courses = conn.execute("SELECT * FROM courses").fetchall()
+            # Demo-owned courses are isolated seed rows: never let LMS sync
+            # match (and UPDATE) them, even if an lms_course_id collided in a
+            # shared DB. Excluding them here means the UPDATE path below can
+            # only target real (owner_id NULL) rows; a synced real course
+            # simply inserts its own owner-null row instead.
             course_by_lms_id = {
                 str(row["lms_course_id"]): row
                 for row in existing_courses
-                if row["lms_course_id"]
+                if row["lms_course_id"] and row["owner_id"] != DEMO_USER_ID
             }
 
             lms_to_local_course_id: dict[str, str] = {}
@@ -187,13 +194,29 @@ async def _run_scele_sync(user_id: str | None = None) -> dict[str, Any]:
                     )
                     lms_to_local_course_id[lms_course_id] = course_id
 
+            # Grade items keyed by LMS course id: the single source an
+            # assignment's score mirror is matched against at persist time
+            # when the producer did not already attach it (e.g. mocked
+            # fetch_sync_data). The adapter attaches score/maxScore itself
+            # using the same find_matching_grade_item helper.
+            grade_items_by_lms_course_id: dict[str, list[Any]] = {}
+            for synced_course in sync_data["courses"]:
+                synced_grade_items = synced_course.get("lmsGradeItems")
+                if isinstance(synced_grade_items, list):
+                    grade_items_by_lms_course_id[
+                        str(synced_course["lmsCourseId"])
+                    ] = synced_grade_items
+
             existing_assignments = conn.execute(
                 "SELECT * FROM assignments"
             ).fetchall()
+            # Demo manual assignments have lms_assignment_id NULL, so they
+            # are never in this map; exclude demo-owned rows defensively too
+            # so sync can never UPDATE an isolated demo assignment.
             assignment_by_lms_id = {
                 str(row["lms_assignment_id"]): row
                 for row in existing_assignments
-                if row["lms_assignment_id"]
+                if row["lms_assignment_id"] and row["owner_id"] != DEMO_USER_ID
             }
 
             for synced_assignment in sync_data["assignments"]:
@@ -205,6 +228,32 @@ async def _run_scele_sync(user_id: str | None = None) -> dict[str, Any]:
                 )
                 lms_assignment_id = str(synced_assignment["lmsAssignmentId"])
                 existing = assignment_by_lms_id.get(lms_assignment_id)
+
+                # Score mirror: trust the adapter-attached values when the
+                # producer supplied them; otherwise match against this
+                # course's synced grade items now. ``.get`` keeps producers
+                # that omit the keys entirely safe (no match -> NULL).
+                if "score" in synced_assignment or "maxScore" in synced_assignment:
+                    mirror_score = synced_assignment.get("score")
+                    mirror_max_score = synced_assignment.get("maxScore")
+                else:
+                    matched_grade_item = find_matching_grade_item(
+                        lms_assignment_id,
+                        synced_assignment.get("title"),
+                        grade_items_by_lms_course_id.get(str(lms_cid), [])
+                        if lms_cid
+                        else [],
+                    )
+                    mirror_score = (
+                        matched_grade_item.get("score")
+                        if matched_grade_item is not None
+                        else None
+                    )
+                    mirror_max_score = (
+                        matched_grade_item.get("maxScore")
+                        if matched_grade_item is not None
+                        else None
+                    )
 
                 if existing is not None:
                     next_course_id = (
@@ -226,6 +275,8 @@ async def _run_scele_sync(user_id: str | None = None) -> dict[str, Any]:
                             due_at = ?,
                             status = ?,
                             lms_url = ?,
+                            score = ?,
+                            max_score = ?,
                             updated_at = ?
                         WHERE id = ?
                         """,
@@ -236,6 +287,8 @@ async def _run_scele_sync(user_id: str | None = None) -> dict[str, Any]:
                             synced_assignment["dueAt"],
                             next_status,
                             synced_assignment["lmsUrl"],
+                            mirror_score,
+                            mirror_max_score,
                             now,
                             existing["id"],
                         ),
@@ -245,8 +298,9 @@ async def _run_scele_sync(user_id: str | None = None) -> dict[str, Any]:
                         """
                         INSERT INTO assignments (
                             id, course_id, course_name, title, due_at,
-                            status, source, lms_assignment_id, lms_url, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            status, source, lms_assignment_id, lms_url,
+                            score, max_score, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             str(uuid.uuid4()),
@@ -258,6 +312,8 @@ async def _run_scele_sync(user_id: str | None = None) -> dict[str, Any]:
                             "lms",
                             lms_assignment_id,
                             synced_assignment["lmsUrl"],
+                            mirror_score,
+                            mirror_max_score,
                             now,
                         ),
                     )

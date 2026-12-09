@@ -8,7 +8,7 @@ import {
   type LmsGradeItem,
 } from "@ddp/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { TaskRow } from "@/components/assignments/TaskRow";
@@ -479,6 +479,7 @@ function getTaskCourseMatch(
 }
 
 function AssignmentsPage() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const shouldReduceMotion = useReducedMotion();
 
@@ -501,6 +502,8 @@ function AssignmentsPage() {
   const [courseId, setCourseId] = useState("");
   const [courseName, setCourseName] = useState("");
   const [dueAt, setDueAt] = useState("");
+  const [manualScore, setManualScore] = useState("");
+  const [manualMaxScore, setManualMaxScore] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -576,6 +579,8 @@ function AssignmentsPage() {
       setCourseId("");
       setCourseName("");
       setDueAt("");
+      setManualScore("");
+      setManualMaxScore("");
       setFormError(null);
       setComposerOpen(false);
       void queryClient.invalidateQueries({ queryKey: ["assignments"] });
@@ -670,6 +675,18 @@ function AssignmentsPage() {
           ?.get(titleKey);
       }
 
+      // Prefer the LIVE matched grade item (course.lmsGradeItems) —
+      // rubric sub-item edits are synced back into it — and only fall
+      // back to the assignment.score/maxScore snapshot when it is null.
+      const score = matchedGradeItem?.score ?? assignment.score ?? null;
+      const maxScore =
+        matchedGradeItem?.maxScore ?? assignment.maxScore ?? null;
+      const percentage =
+        matchedGradeItem?.percentage ??
+        (score !== null && maxScore !== null && maxScore > 0
+          ? Number(((score / maxScore) * 100).toFixed(2))
+          : null);
+
       combined.push({
         kind: "assignment",
         id: assignment.id,
@@ -686,9 +703,9 @@ function AssignmentsPage() {
           matchedGradeItem?.itemModule
         ),
         itemModule: matchedGradeItem?.itemModule ?? null,
-        score: matchedGradeItem?.score ?? null,
-        maxScore: matchedGradeItem?.maxScore ?? null,
-        percentage: matchedGradeItem?.percentage ?? null,
+        score,
+        maxScore,
+        percentage,
         assignment,
       });
     }
@@ -873,26 +890,57 @@ function AssignmentsPage() {
       return;
     }
 
+    const scoreTrim = manualScore.trim();
+    const maxScoreTrim = manualMaxScore.trim();
+    let parsedScore: number | null = null;
+    let parsedMaxScore: number | null = null;
+
+    if (scoreTrim !== "") {
+      parsedScore = Number(scoreTrim.replace(",", "."));
+      if (!Number.isFinite(parsedScore) || parsedScore < 0) {
+        setFormError("Skor harus berupa angka 0 atau lebih.");
+        return;
+      }
+    }
+
+    if (maxScoreTrim !== "") {
+      parsedMaxScore = Number(maxScoreTrim.replace(",", "."));
+      if (!Number.isFinite(parsedMaxScore) || parsedMaxScore <= 0) {
+        setFormError("Skor maksimal harus berupa angka lebih dari 0.");
+        return;
+      }
+    }
+
+    const effectiveMaxScore =
+      parsedMaxScore ?? (parsedScore !== null ? 100 : null);
+
     if (isPreview) {
       const parsedDueIso = dueAt ? new Date(dueAt).toISOString() : null;
+      const hasManualScore = parsedScore !== null;
       const newTask: DemoSemester1Assignment = {
         id: `demo-manual-${Date.now()}`,
         courseId: courseId || null,
         courseName: courseName.trim(),
         title: title.trim(),
         dueAt: parsedDueIso,
-        status: "todo",
+        status: hasManualScore ? "done" : "todo",
         source: "manual",
         lmsAssignmentId: null,
         lmsUrl: null,
         updatedAt: Date.now(),
         category: "PR",
-        gradingState: parsedDueIso ? "open" : "unreleased",
-        score: null,
-        maxScore: null,
-        statusNote: parsedDueIso
-          ? "Tugas simulasi ditambahkan"
-          : "Jadwal belum diumumkan",
+        gradingState: hasManualScore
+          ? "graded"
+          : parsedDueIso
+            ? "open"
+            : "unreleased",
+        score: parsedScore,
+        maxScore: effectiveMaxScore,
+        statusNote: hasManualScore
+          ? `Dinilai manual · ${parsedScore}/${effectiveMaxScore ?? 100}`
+          : parsedDueIso
+            ? "Tugas simulasi ditambahkan"
+            : "Jadwal belum diumumkan",
       };
       setDemoAssignments((prev) => [newTask, ...prev]);
       setDemoModified(true);
@@ -900,6 +948,8 @@ function AssignmentsPage() {
       setCourseId("");
       setCourseName("");
       setDueAt("");
+      setManualScore("");
+      setManualMaxScore("");
       setFormError(null);
       setComposerOpen(false);
       return;
@@ -910,7 +960,9 @@ function AssignmentsPage() {
       courseId: courseId || null,
       courseName: courseName.trim(),
       dueAt: dueAt ? new Date(dueAt).toISOString() : null,
-      status: "todo",
+      status: parsedScore !== null ? "done" : "todo",
+      score: parsedScore,
+      maxScore: parsedMaxScore ?? (parsedScore !== null ? 100 : null),
     });
   }
 
@@ -1183,9 +1235,11 @@ function AssignmentsPage() {
             ? "Belum rilis"
             : demoItem?.gradingState === "graded"
               ? "Sudah dinilai"
-              : isGradebook
-                ? "Belum dinilai"
-                : null;
+              : task.status === "done" && !isGradebook
+                ? "Menunggu nilai"
+                : isGradebook
+                  ? "Belum dinilai"
+                  : null;
 
     const dueText = isGradebook
       ? "Gradebook SCELE"
@@ -1193,6 +1247,12 @@ function AssignmentsPage() {
           task.dueAt === null
         ? "Jadwal belum ada"
         : `Tenggat: ${formatDueDate(task.dueAt)}`;
+
+    const { matched: matchedCourseForTask } = getTaskCourseMatch(
+      task,
+      courseMeta
+    );
+    const focusCourseId = matchedCourseForTask?.id ?? task.courseId ?? null;
 
     return (
       <TaskRow
@@ -1218,6 +1278,18 @@ function AssignmentsPage() {
         isStatusPending={isStatusPending}
         isDeletePending={isDeletePending}
         headingLevel={grouped ? "h3" : "h2"}
+        onScoreClick={
+          focusCourseId
+            ? () => {
+                try {
+                  sessionStorage.setItem("gpa-focus-course-id", focusCourseId);
+                } catch {
+                  // Storage may be unavailable — still navigate.
+                }
+                void navigate({ to: "/gpa" });
+              }
+            : undefined
+        }
         onToggleDone={() => {
           const nextStatus: AssignmentStatus = isDone ? "todo" : "done";
           if (isPreview) {
@@ -1516,6 +1588,49 @@ function AssignmentsPage() {
                         value={dueAt}
                         onChange={(e) => setDueAt(e.target.value)}
                         className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-[14px] text-[var(--text)] transition-[border-color] duration-150 focus:border-[var(--brand-primary)] motion-reduce:transition-none"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="task-manual-score"
+                        className="block text-[13px] font-medium text-[var(--text)]"
+                      >
+                        Skor (Opsional)
+                      </label>
+                      <input
+                        id="task-manual-score"
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="any"
+                        value={manualScore}
+                        onChange={(e) => setManualScore(e.target.value)}
+                        placeholder="Contoh: 85"
+                        className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-[14px] text-[var(--text)] placeholder:text-[var(--text-muted)] transition-[border-color] duration-150 focus:border-[var(--brand-primary)] motion-reduce:transition-none"
+                      />
+                      <p className="text-[12px] text-[var(--text-muted)]">
+                        Isi untuk langsung menandai tugas ini sudah dinilai.
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="task-manual-max-score"
+                        className="block text-[13px] font-medium text-[var(--text)]"
+                      >
+                        dari (maks) (Opsional)
+                      </label>
+                      <input
+                        id="task-manual-max-score"
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="any"
+                        value={manualMaxScore}
+                        onChange={(e) => setManualMaxScore(e.target.value)}
+                        placeholder="100"
+                        className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-[14px] text-[var(--text)] placeholder:text-[var(--text-muted)] transition-[border-color] duration-150 focus:border-[var(--brand-primary)] motion-reduce:transition-none"
                       />
                     </div>
 

@@ -570,6 +570,15 @@ export const DEMO_SEMESTER1_COURSES: ReadonlyArray<DemoSemester1Course> = [
 export function createDemoSemester1Assignments(
   nowMs = Date.now()
 ): DemoSemester1Assignment[] {
+  // Scores are derived from the course record (same source as the GPA
+  // page), never hardcoded here: graded tasks read the owning course's
+  // utsScore (falling back to numericScore) by courseId.
+  const utsScoreByCourseId = new Map<string, number | null>(
+    DEMO_SEMESTER1_COURSES.map((course) => [
+      course.id,
+      course.utsScore ?? course.numericScore ?? null,
+    ])
+  );
   const isoFromOffset = (hoursOffset: number) =>
     new Date(nowMs + hoursOffset * HOUR_MS).toISOString();
 
@@ -770,9 +779,9 @@ export function createDemoSemester1Assignments(
       status: "done",
       category: "UTS",
       gradingState: "graded",
-      score: 84,
+      score: utsScoreByCourseId.get("sem4-basdat") ?? null,
       maxScore: 100,
-      statusNote: "Nilai UTS rilis di SCELE · 84/100",
+      statusNote: `Nilai UTS rilis di SCELE · ${utsScoreByCourseId.get("sem4-basdat") ?? "—"}/100`,
       source: "manual",
       lmsAssignmentId: null,
       lmsUrl: null,
@@ -787,9 +796,9 @@ export function createDemoSemester1Assignments(
       status: "done",
       category: "UTS",
       gradingState: "graded",
-      score: 79,
+      score: utsScoreByCourseId.get("sem4-adpro") ?? null,
       maxScore: 100,
-      statusNote: "Nilai UTS rilis di SCELE · 79/100",
+      statusNote: `Nilai UTS rilis di SCELE · ${utsScoreByCourseId.get("sem4-adpro") ?? "—"}/100`,
       source: "manual",
       lmsAssignmentId: null,
       lmsUrl: null,
@@ -804,9 +813,9 @@ export function createDemoSemester1Assignments(
       status: "done",
       category: "UTS",
       gradingState: "graded",
-      score: 88,
+      score: utsScoreByCourseId.get("sem4-kppl") ?? null,
       maxScore: 100,
-      statusNote: "Nilai UTS rilis di SCELE · 88/100",
+      statusNote: `Nilai UTS rilis di SCELE · ${utsScoreByCourseId.get("sem4-kppl") ?? "—"}/100`,
       source: "manual",
       lmsAssignmentId: null,
       lmsUrl: null,
@@ -821,9 +830,9 @@ export function createDemoSemester1Assignments(
       status: "done",
       category: "UTS",
       gradingState: "graded",
-      score: 81,
+      score: utsScoreByCourseId.get("sem4-sister") ?? null,
       maxScore: 100,
-      statusNote: "Nilai UTS rilis di SCELE · 81/100",
+      statusNote: `Nilai UTS rilis di SCELE · ${utsScoreByCourseId.get("sem4-sister") ?? "—"}/100`,
       source: "manual",
       lmsAssignmentId: null,
       lmsUrl: null,
@@ -838,9 +847,9 @@ export function createDemoSemester1Assignments(
       status: "done",
       category: "UTS",
       gradingState: "graded",
-      score: 68,
+      score: utsScoreByCourseId.get("sem4-tba") ?? null,
       maxScore: 100,
-      statusNote: "Nilai UTS rilis di SCELE · 68/100",
+      statusNote: `Nilai UTS rilis di SCELE · ${utsScoreByCourseId.get("sem4-tba") ?? "—"}/100`,
       source: "manual",
       lmsAssignmentId: null,
       lmsUrl: null,

@@ -11,6 +11,7 @@ from fastapi import Request
 
 from app.services.gpa import GRADE_SCALE, resolve_course_grade
 from app.services.rubric import evaluate_course_rubric, validate_course_rubric
+from app.services.scele_adapter import normalize_task_title_key
 from app.services.sso_ui import SSO_SESSION_COOKIE_NAME
 
 DEMO_USER_ID = "demo-ilkom-sem1"
@@ -21,7 +22,7 @@ DEMO_NPM = "2506000001"
 DEMO_FACULTY = "Fakultas Ilmu Komputer"
 DEMO_STUDY_PROGRAM = "S1 Ilmu Komputer"
 DEMO_SEMESTER_LABEL = "Gasal 2025/2026"
-DEMO_SEED_VERSION = "demo-v4"
+DEMO_SEED_VERSION = "demo-v5"
 
 _DEMO_COURSES: tuple[dict[str, Any], ...] = (
     {
@@ -573,17 +574,64 @@ def _insert_demo_courses(conn: sqlite3.Connection, now: int) -> None:
         )
 
 
+def _match_demo_grade_item(
+    title: str, grade_items: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """Match a demo assignment title to one of its course's grade items.
+
+    Demo assignment titles are long/portable (e.g. ``"Kuis 1 DDP 1 (...)"``,
+    ``"UTS Dasar-Dasar Pemrograman 1"``) while grade-item names are short
+    (``"Kuis 1"``, ``"UTS"``), so an exact-title join misses. Deterministic
+    rule on ``normalize_task_title_key`` keys: (a) exact normalized
+    equality wins; (b) otherwise the longest grade-item name that is a
+    word-boundary prefix of the assignment title (``title == name`` or
+    ``title.startswith(name + " ")``). Within a tier graded items
+    (``score is not None``) win ties; (c) no candidate -> ``None``.
+    """
+    title_key = normalize_task_title_key(title)
+    if not title_key:
+        return None
+
+    exact: dict[str, Any] | None = None
+    prefix: dict[str, Any] | None = None
+    prefix_key_len = -1
+    for item in grade_items:
+        name_key = normalize_task_title_key(str(item.get("name") or ""))
+        if not name_key:
+            continue
+        if name_key == title_key:
+            if exact is None or (
+                exact.get("score") is None and item.get("score") is not None
+            ):
+                exact = item
+        elif title_key.startswith(name_key + " "):
+            if len(name_key) > prefix_key_len or (
+                len(name_key) == prefix_key_len
+                and prefix is not None
+                and prefix.get("score") is None
+                and item.get("score") is not None
+            ):
+                prefix = item
+                prefix_key_len = len(name_key)
+    return exact if exact is not None else prefix
+
+
 def _insert_demo_assignments(conn: sqlite3.Connection, now: int) -> None:
     idx = 0
     for seed in _DEMO_COURSES:
+        if seed.get("is_ept"):
+            grade_items: list[dict[str, Any]] = []
+        else:
+            _, grade_items = _build_demo_rubric_and_grade_items(seed)
         for title, due_at in seed["assignments"]:
             idx += 1
+            matched = _match_demo_grade_item(title, grade_items)
             conn.execute(
                 """
                 INSERT INTO assignments (
                     id, owner_id, course_id, course_name, title, due_at, status,
-                    source, lms_assignment_id, lms_url, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'done', 'manual', NULL, NULL, ?)
+                    source, lms_assignment_id, lms_url, score, max_score, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'done', 'manual', NULL, NULL, ?, ?, ?)
                 """,
                 (
                     f"demo-sem1-asgn-{idx:02d}",
@@ -592,6 +640,8 @@ def _insert_demo_assignments(conn: sqlite3.Connection, now: int) -> None:
                     seed["name"],
                     title,
                     due_at,
+                    matched.get("score") if matched is not None else None,
+                    matched.get("maxScore") if matched is not None else None,
                     now - idx * 1000,
                 ),
             )

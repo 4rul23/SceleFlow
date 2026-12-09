@@ -177,6 +177,8 @@ function formatScoreValue(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
 }
 
+const REQUIRED_PER_COMPONENT_LETTERS = ["A", "A-", "B+", "B"] as const;
+
 export function CourseRubricInspector({
   course,
   isPreview,
@@ -536,6 +538,19 @@ export function CourseRubricInspector({
   const displayedSceleItems = showAllSceleItems
     ? course.lmsGradeItems
     : meaningfulSceleItems;
+
+  const requiredPerComponentRows = evaluation.requiredPerComponent ?? [];
+  const requiredPerComponentGroups = REQUIRED_PER_COMPONENT_LETTERS.map(
+    (letter) => ({
+      letter,
+      rows: requiredPerComponentRows.filter((row) => row.letter === letter),
+    })
+  ).filter((group) => group.rows.length > 0);
+  const assumedOthersAvg: number | null =
+    requiredPerComponentRows[0]?.assumedOthersAvg ??
+    requiredPerComponentRows.find((row) => row.assumedOthersAvg !== null)
+      ?.assumedOthersAvg ??
+    null;
 
   const multiItemComponents = draftRubric.components.filter(
     (c) => !isSingleItemExamComponent(c) && (c.items?.length ?? 0) > 0
@@ -1553,6 +1568,69 @@ export function CourseRubricInspector({
           })}
         </div>
       </div>
+
+      {/* Per-component required scores for remaining components */}
+      {requiredPerComponentRows.length > 0 ? (
+        <div className="space-y-2.5 border-t border-[var(--border)]/80 pt-4">
+          <div>
+            <h4 className="text-[13.5px] font-semibold text-[var(--text)]">
+              Butuh Berapa di Komponen Berikutnya?
+            </h4>
+            <p className="tabular-nums mt-0.5 text-[12px] text-[var(--text-muted)]">
+              {assumedOthersAvg !== null
+                ? `Asumsi: komponen sisa lain mengikuti rata-rata kamu saat ini (${assumedOthersAvg.toFixed(1)}%). Ubah skor komponen di atas untuk melihat angka berubah.`
+                : "Belum ada nilai masuk — semua komponen sisa diasumsikan sama rata."}
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            {requiredPerComponentGroups.map((group) => (
+              <div key={group.letter}>
+                <div className="tabular-nums mb-1.5 text-[12px] font-semibold text-[var(--text)]">
+                  Target {group.letter} (≥{group.rows[0].targetMin})
+                </div>
+                <div className="divide-y divide-[var(--border)]/70 rounded-xl bg-[var(--surface-muted)]/45">
+                  {group.rows.map((row) => {
+                    const isSecured = row.status === "secured";
+                    const isReachable = row.status === "reachable";
+                    return (
+                      <div
+                        key={`${row.letter}-${row.componentId}`}
+                        className="flex items-center justify-between gap-3 px-3 py-2"
+                      >
+                        <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--text)]">
+                          {row.componentName || row.category}
+                        </span>
+                        <span className="tabular-nums flex shrink-0 items-baseline gap-2">
+                          <span className="text-[12px] text-[var(--text-muted)]">
+                            sisa {formatScoreValue(row.remainingWeight)}%
+                          </span>
+                          <span
+                            className={cn(
+                              "text-[13px] font-semibold",
+                              isSecured
+                                ? "text-[var(--success)]"
+                                : isReachable
+                                  ? "text-[var(--brand-tertiary)]"
+                                  : "text-[var(--text-muted)]"
+                            )}
+                          >
+                            {isSecured
+                              ? "Tercapai"
+                              : isReachable && row.requiredScore !== null
+                                ? `Min ${row.requiredScore.toFixed(1)}`
+                                : "Di luar batas"}
+                          </span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {/* Collapsible SCELE Grade Items */}
       {course.lmsGradeItems.length > 0 ? (

@@ -1124,6 +1124,7 @@ def evaluate_course_rubric(rubric: CourseRubric | Mapping[str, Any]) -> dict[str
     total_weight = 0.0
     graded_weight = 0.0
     raw_accumulated = 0.0
+    remaining_components: list[dict[str, Any]] = []
 
     for component in components:
         raw_weight = _get_attr_or_key(component, "weight", "weight", 0)
@@ -1137,6 +1138,25 @@ def evaluate_course_rubric(rubric: CourseRubric | Mapping[str, Any]) -> dict[str
         total_weight += weight
 
         comp_eval = get_component_effective_evaluation(component)
+        remaining_weight = round(
+            weight - float(comp_eval["gradedWeight"]), 2
+        )
+        if remaining_weight > 0:
+            remaining_components.append(
+                {
+                    "componentId": str(
+                        _get_attr_or_key(component, "id", "id", "") or ""
+                    ),
+                    "componentName": str(
+                        _get_attr_or_key(component, "name", "name", "") or ""
+                    ),
+                    "category": str(
+                        _get_attr_or_key(component, "category", "category", "")
+                        or ""
+                    ),
+                    "remainingWeight": remaining_weight,
+                }
+            )
         if comp_eval["hasSubItems"]:
             if comp_eval["gradedCount"] > 0:
                 sub_items = _get_attr_or_key(component, "items", "items", []) or []
@@ -1220,6 +1240,63 @@ def evaluate_course_rubric(rubric: CourseRubric | Mapping[str, Any]) -> dict[str
                     }
                 )
 
+    # Per-component required scores, using the ROUNDED accumulated /
+    # graded / ungraded weights so the result matches the displayed
+    # numbers and the TS mirror exactly. Assumes every other remaining
+    # component scores at the current graded average; when nothing is
+    # graded yet, falls back to the pooled average needed for the
+    # target (self-consistent: every component then needs that average).
+    required_per_component: list[dict[str, Any]] = []
+    if ungraded_weight > 0:
+        raw = rounded_raw_accumulated
+        others_avg: float | None = (
+            (raw / rounded_graded_weight) * 100.0
+            if rounded_graded_weight > 0
+            else None
+        )
+        assumed_others_avg = (
+            round(others_avg, 1) if others_avg is not None else None
+        )
+        for letter, target_min in _TARGET_GRADE_THRESHOLDS:
+            pooled = ((target_min - raw) / ungraded_weight) * 100.0
+            effective_others = others_avg if others_avg is not None else pooled
+            for remaining in remaining_components:
+                remaining_w = remaining["remainingWeight"]
+                if raw >= target_min:
+                    status = "secured"
+                    required_score: float | int | None = 0
+                else:
+                    x = (
+                        (
+                            (target_min - raw)
+                            - effective_others * (ungraded_weight - remaining_w) / 100.0
+                        )
+                        * 100.0
+                        / remaining_w
+                    )
+                    if x <= 0:
+                        status = "secured"
+                        required_score = 0
+                    elif x <= 100:
+                        status = "reachable"
+                        required_score = round(max(0.0, x), 1)
+                    else:
+                        status = "unreachable"
+                        required_score = None
+                required_per_component.append(
+                    {
+                        "letter": letter,
+                        "targetMin": target_min,
+                        "componentId": remaining["componentId"],
+                        "componentName": remaining["componentName"],
+                        "category": remaining["category"],
+                        "remainingWeight": remaining_w,
+                        "assumedOthersAvg": assumed_others_avg,
+                        "requiredScore": required_score,
+                        "status": status,
+                    }
+                )
+
     return {
         "totalWeight": rounded_total_weight,
         "gradedWeight": rounded_graded_weight,
@@ -1231,4 +1308,5 @@ def evaluate_course_rubric(rubric: CourseRubric | Mapping[str, Any]) -> dict[str
         "letterGrade": resolved_grade["letterGrade"],
         "gradePoint": resolved_grade["gradePoint"],
         "requiredRemainingFor": required_remaining_for,
+        "requiredPerComponent": required_per_component,
     }

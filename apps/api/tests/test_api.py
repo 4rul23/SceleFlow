@@ -24,6 +24,7 @@ from app.db import (
 )
 from app.main import app
 from app.schemas import (
+    Assignment,
     Course,
     CreateAssignmentInput,
     CreateCourseInput,
@@ -65,10 +66,12 @@ from app.services.scele_adapter import (
     clean_course_name,
     detect_current_semester,
     extract_course_code,
+    find_matching_grade_item,
     flatten_moodle_params,
     is_pre_semester_non_credit_course,
     is_standard_fasilkom_semester1_course,
     normalize_event_key,
+    normalize_task_title_key,
     parse_academic_term,
     parse_entry_year_from_npm,
     parse_scele_student_identity,
@@ -524,6 +527,20 @@ def test_pydantic_camelcase_schemas_and_validators() -> None:
     assert "lmsGradeItems" in dto
     assert "numericScore" in dto
 
+    # Assignment DTO exposes the read-only grade mirror, defaulting to null.
+    assignment_dto = Assignment.model_validate(
+        {
+            "id": "a1",
+            "courseName": "Kalkulus 1",
+            "title": "PR 1",
+            "status": "todo",
+            "source": "manual",
+            "updatedAt": 123456,
+        }
+    ).model_dump(by_alias=True)
+    assert assignment_dto["score"] is None
+    assert assignment_dto["maxScore"] is None
+
 
 # ---------------------------------------------------------------------------
 # 4. CAS XML parsing, SSO helpers, and resolve_ui_org
@@ -663,6 +680,26 @@ def test_scele_helper_functions() -> None:
     assert clean_course_name({"fullname": "[Reg] Dasar-Dasar Pemrograman 1 Gasal 2026/2027"}) == "Dasar-Dasar Pemrograman 1"
     assert clean_assignment_title("Lab 01 &amp;   Setup", "Fallback") == "Lab 01 & Setup"
     assert normalize_event_key("Kuis 1: Pengenalan!") == "kuis1pengenalan"
+
+    # normalizeTaskTitleKey mirror (assignments.tsx): spaces preserved,
+    # punctuation/underscores become separators, trailing due/closes dropped.
+    assert normalize_task_title_key("Kuis 1: Pengenalan!") == "kuis 1 pengenalan"
+    assert normalize_task_title_key("Tugas Besar is due") == "tugas besar"
+    assert normalize_task_title_key("Lab_01 closes") == "lab 01"
+
+    grade_items = [
+        {"id": "1", "name": "Course total", "score": 85.0, "maxScore": 100.0},
+        {"id": "802", "name": "Pre-Class Quiz 2", "score": 8.0, "maxScore": 10.0},
+        {"id": "803", "name": "Kuis 1", "score": None, "maxScore": 10.0},
+        {"id": "804", "name": "Kuis 1", "score": 9.5, "maxScore": 10.0},
+    ]
+    # ID match (gradequiz- suffix) wins over title.
+    assert find_matching_grade_item("gradequiz-802", "anything", grade_items)["score"] == 8.0
+    assert find_matching_grade_item("802", "anything", grade_items)["score"] == 8.0
+    # Title fallback prefers the graded duplicate; "Course total" is skipped.
+    assert find_matching_grade_item("quiz-999", "Kuis 1!", grade_items)["id"] == "804"
+    assert find_matching_grade_item("x", "Course total", grade_items) is None
+    assert find_matching_grade_item("901", "Lab 01", grade_items) is None
 
 
 def test_scele_adapter_with_mock_transport(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -837,6 +874,17 @@ def test_scele_adapter_with_mock_transport(monkeypatch: pytest.MonkeyPatch) -> N
     assert by_id["gradequiz-802"]["status"] == "done"
     assert len(by_id) == 3
 
+    # Score mirror: raw grade-item graderaw/grademax, never a percentage.
+    # gradequiz-<id> backfill mirrors its own grade item (802: 8.0/10.0).
+    assert by_id["gradequiz-802"]["score"] == 8.0
+    assert by_id["gradequiz-802"]["maxScore"] == 10.0
+    # quiz-301 has no ID match; title fallback matches grade item 801 "Kuis 1".
+    assert by_id["quiz-301"]["score"] == 9.5
+    assert by_id["quiz-301"]["maxScore"] == 10.0
+    # Lab 01 (901) has no matching grade item -> mirror stays null.
+    assert by_id["901"]["score"] is None
+    assert by_id["901"]["maxScore"] is None
+
 
 # ---------------------------------------------------------------------------
 # 6. FastAPI TestClient CRUD & Error Parity
@@ -987,6 +1035,9 @@ def test_assignments_crud_and_filters(client: TestClient) -> None:
     )
     assert a_res.status_code == 201
     assignment_id = a_res.json()["assignment"]["id"]
+    # Manual assignments have no grade-item mirror: score stays null.
+    assert a_res.json()["assignment"]["score"] is None
+    assert a_res.json()["assignment"]["maxScore"] is None
 
     # Insert an LMS quiz assignment directly to test `type=quiz` filter
     with db_session() as conn:
@@ -1007,6 +1058,9 @@ def test_assignments_crud_and_filters(client: TestClient) -> None:
     upd = client.patch(f"/api/assignments/{assignment_id}", json={"status": "done"})
     assert upd.status_code == 200
     assert upd.json()["assignment"]["status"] == "done"
+    # Manual update cannot set a score; the mirror stays null.
+    assert upd.json()["assignment"]["score"] is None
+    assert upd.json()["assignment"]["maxScore"] is None
 
     assert client.delete(f"/api/assignments/{assignment_id}").status_code == 200
     assert client.delete(f"/api/assignments/{assignment_id}").status_code == 404
@@ -1150,6 +1204,17 @@ def test_auth_and_lms_routes(
     assert sync_ok.status_code == 200
     assert sync_ok.json()["ok"] is True
 
+    # The mocked synced assignment carries no score keys; sync_service must
+    # match it (normalized title, same course) against grade item g1 and
+    # persist the raw mirror 9.0/10.0.
+    with db_session() as conn:
+        synced_row = conn.execute(
+            "SELECT score, max_score FROM assignments WHERE lms_assignment_id = 'quiz-701'"
+        ).fetchone()
+    assert synced_row is not None
+    assert synced_row["score"] == 9.0
+    assert synced_row["max_score"] == 10.0
+
     # Auto-hydration when lms_connections row is deleted while user still has scele_token
     with db_session() as conn:
         conn.execute("DELETE FROM lms_connections")
@@ -1221,9 +1286,31 @@ def test_demo_account_login_isolation_and_gpa(client: TestClient) -> None:
     assert len(asgn_list) == 20
     assert all(a["status"] == "done" for a in asgn_list)
 
-    # Verify demo-v4 rubric enrichment: 100% weight, 5% Keaktifan, explicit sub-items & lmsGradeItems
+    # Seeded scores (demo-v5): long assignment titles are matched to the
+    # course's short grade-item names by normalized word-boundary prefix,
+    # so the stored score/maxScore mirror is populated at seed time.
+    # Deterministic coverage is 19/20 -- only the combined PSD title
+    # ("Praktikum Lab 1 - 6 & Tugas Mandiri 1 - 4") has no prefix match.
+    scored_asgn = [a for a in asgn_list if a["score"] is not None]
+    assert len(scored_asgn) >= 15
+    assert len(scored_asgn) == 19
+    assert all(a["maxScore"] == 100.0 for a in scored_asgn)
+    ddp1_for_asgn = next(c for c in regular_courses if c["code"] == "CSGE601020")
+    uts_grade_item = next(
+        item
+        for item in ddp1_for_asgn["lmsGradeItems"]
+        if normalize_task_title_key(item["name"]) == "uts"
+    )
+    assert uts_grade_item["score"] == 86.0
+    uts_asgn = next(
+        a for a in asgn_list if a["title"].startswith("UTS Dasar-Dasar Pemrograman 1")
+    )
+    assert uts_asgn["score"] == uts_grade_item["score"]
+    assert uts_asgn["maxScore"] == uts_grade_item["maxScore"]
+
+    # Verify demo-v5 rubric enrichment: 100% weight, 5% Keaktifan, explicit sub-items & lmsGradeItems
     for course in regular_courses:
-        assert str(course["lmsCourseId"]).startswith("demo-v4:")
+        assert str(course["lmsCourseId"]).startswith("demo-v5:")
         rubric = course["rubric"]
         assert rubric is not None
         components = rubric["components"]
@@ -1245,6 +1332,16 @@ def test_demo_account_login_isolation_and_gpa(client: TestClient) -> None:
                 assert sub["lmsGradeItemId"] in grade_item_ids
 
     ddp1 = next(c for c in regular_courses if c["code"] == "CSGE601020")
+    # Seeded numerics pinned from _DEMO_COURSES components (weighted rubric
+    # evaluation): DDP1 = 87.76 (A), Kalkulus 1 = 77.7 (B+). Ranges assert the
+    # demo rows are back at seed values, not mutated/shared-DB leftovers.
+    assert 85 <= ddp1["numericScore"] <= 90
+    assert ddp1["numericScore"] == 87.76
+    assert ddp1["letterGrade"] == "A"
+    kalkulus = next(c for c in regular_courses if c["code"] == "CSGE601012")
+    assert 70 <= kalkulus["numericScore"] <= 82
+    assert kalkulus["numericScore"] == 77.7
+    assert kalkulus["letterGrade"] == "B+"
     ddp1_item_names = {
         sub["name"]
         for comp in ddp1["rubric"]["components"]
@@ -1265,7 +1362,7 @@ def test_demo_account_login_isolation_and_gpa(client: TestClient) -> None:
     non_demo_courses = client.get("/api/courses?scope=all").json()["courses"]
     assert [c["id"] for c in non_demo_courses] == [real_course_id]
 
-    # Simulate legacy demo-v1 rows in SQLite and verify next demo login auto-upgrades to demo-v4
+    # Simulate legacy demo-v1 rows in SQLite and verify next demo login auto-upgrades to demo-v5
     # without touching owner_id IS NULL rows
     with db_session() as conn:
         conn.execute(
@@ -1284,11 +1381,13 @@ def test_demo_account_login_isolation_and_gpa(client: TestClient) -> None:
     assert cred_res.json()["user"]["username"] == "demo.ilkom"
     upgraded_courses = client.get("/api/courses?scope=all").json()["courses"]
     assert len(upgraded_courses) == 6
-    assert all(str(c["lmsCourseId"]).startswith("demo-v4:") for c in upgraded_courses)
+    assert all(str(c["lmsCourseId"]).startswith("demo-v5:") for c in upgraded_courses)
     upgraded_regular = [c for c in upgraded_courses if c["code"] != "EPT"]
     assert len(upgraded_regular) == 5
     assert all(len(c["lmsGradeItems"]) > 0 for c in upgraded_regular)
-    assert len(client.get("/api/assignments").json()["assignments"]) == 20
+    upgraded_asgn = client.get("/api/assignments").json()["assignments"]
+    assert len(upgraded_asgn) == 20
+    assert len([a for a in upgraded_asgn if a["score"] is not None]) == 19
 
     # Real user course (owner_id IS NULL) remains untouched after upgrade
     client.post("/api/auth/logout")
@@ -1433,3 +1532,496 @@ def test_curriculum_plan_sqlite_persistence_and_isolation(
     assert demo_after.status_code == 200
     assert demo_after.json()["plannedSodokIds"] == ["statprob", "strukdat"]
     assert demo_after.json()["currentSemester"] == 2
+
+
+def test_rubric_score_edit_syncs_to_grade_items_and_assignment(
+    client: TestClient,
+) -> None:
+    """One-source rule: editing a rubric sub-item score updates the
+    course numericScore/IPK, the linked LMS grade item, and the tugas
+    DTO score immediately (no resync), in percentages -> raw conversion.
+    """
+    create_res = client.post(
+        "/api/courses",
+        json={
+            "code": "CSGE602070",
+            "name": "Basis Data",
+            "semester": 3,
+            "semesterLabel": "Gasal 2026/2027",
+            "isCurrentSemester": True,
+            "credits": 4,
+        },
+    )
+    assert create_res.status_code == 201
+    course_id = create_res.json()["course"]["id"]
+
+    grade_items = [
+        {
+            "id": "801",
+            "name": "Kuis 1",
+            "itemModule": "quiz",
+            "score": 5.0,
+            "maxScore": 10.0,
+            "percentage": 50.0,
+        }
+    ]
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE courses SET lms_grade_items_json = ? WHERE id = ?",
+            (json.dumps(grade_items), course_id),
+        )
+        conn.execute(
+            """
+            INSERT INTO assignments (
+                id, course_id, course_name, title, due_at, status, source,
+                lms_assignment_id, lms_url, score, max_score, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'lms', ?, NULL, ?, ?, ?)
+            """,
+            (
+                "a-rubric-sync-1",
+                course_id,
+                "Basis Data",
+                "Kuis 1",
+                None,
+                "done",
+                "gradequiz-801",
+                5.0,
+                10.0,
+                int(time.time() * 1000),
+            ),
+        )
+
+    def _fetch_assignment() -> dict[str, Any]:
+        res = client.get("/api/assignments")
+        assert res.status_code == 200
+        return next(
+            a
+            for a in res.json()["assignments"]
+            if a["id"] == "a-rubric-sync-1"
+        )
+
+    def _fetch_course() -> dict[str, Any]:
+        res = client.get("/api/courses?scope=all")
+        assert res.status_code == 200
+        return next(c for c in res.json()["courses"] if c["id"] == course_id)
+
+    def _rubric_payload(score: Any, grade_mode: str = "projected") -> dict[str, Any]:
+        return {
+            "rubric": {
+                "templateKey": "custom",
+                "maxScoreCap": 100,
+                "gradeMode": grade_mode,
+                "components": [
+                    {
+                        "id": "kuis-1",
+                        "name": "Kuis",
+                        "category": "kuis",
+                        "weight": 100,
+                        "frequencyNote": "1x",
+                        "score": None,
+                        "items": [
+                            {
+                                "id": "sub-801",
+                                "name": "Kuis 1",
+                                "score": score,
+                                "lmsGradeItemId": "801",
+                            }
+                        ],
+                    }
+                ],
+            }
+        }
+
+    # Baseline: live grade item (5.0/10.0) mirrors into the tugas DTO.
+    initial = _fetch_assignment()
+    assert initial["score"] == 5.0
+    assert initial["maxScore"] == 10.0
+
+    # Rubric edit: sub-item 90% -> course score A, grade item 9.0/10.0,
+    # and the assignment DTO follows immediately (snapshot still 5.0).
+    patch_res = client.patch(
+        f"/api/courses/{course_id}", json=_rubric_payload(90)
+    )
+    assert patch_res.status_code == 200
+    patched_course = patch_res.json()["course"]
+    assert patched_course["numericScore"] == 90.0
+    assert patched_course["letterGrade"] == "A"
+
+    synced_item = _fetch_course()["lmsGradeItems"][0]
+    assert synced_item["id"] == "801"
+    assert synced_item["score"] == 9.0
+    assert synced_item["percentage"] == 90.0
+    assert synced_item["maxScore"] == 10.0
+
+    synced_assignment = _fetch_assignment()
+    assert synced_assignment["score"] == 9.0
+    assert synced_assignment["maxScore"] == 10.0
+
+    # Clearing the sub-item score ungrades the grade item and the tugas.
+    clear_res = client.patch(
+        f"/api/courses/{course_id}", json=_rubric_payload(None)
+    )
+    assert clear_res.status_code == 200
+    assert clear_res.json()["course"]["numericScore"] is None
+
+    cleared_item = _fetch_course()["lmsGradeItems"][0]
+    assert cleared_item["score"] is None
+    assert cleared_item["percentage"] is None
+
+    cleared_assignment = _fetch_assignment()
+    assert cleared_assignment["score"] is None
+    assert cleared_assignment["maxScore"] == 10.0
+
+    # Manual grade mode: course grade only, no sync-back into grade items.
+    manual_res = client.patch(
+        f"/api/courses/{course_id}",
+        json={**_rubric_payload(80, grade_mode="manual"), "numericScore": 70.0},
+    )
+    assert manual_res.status_code == 200
+    assert manual_res.json()["course"]["numericScore"] == 70.0
+    assert _fetch_course()["lmsGradeItems"][0]["score"] is None
+    assert _fetch_assignment()["score"] is None
+
+
+# ---------------------------------------------------------------------------
+# 7. Manual assignment score propagation into course rubric / IPK
+# ---------------------------------------------------------------------------
+
+
+def _fetch_course_by_id(client: TestClient, course_id: str) -> dict[str, Any]:
+    res = client.get("/api/courses?scope=all")
+    assert res.status_code == 200
+    return next(c for c in res.json()["courses"] if c["id"] == course_id)
+
+
+def _rubric_subitem(course: dict[str, Any], subitem_id: str) -> dict[str, Any]:
+    for component in course["rubric"]["components"]:
+        for item in component["items"]:
+            if item["id"] == subitem_id:
+                return item
+    raise AssertionError(f"rubric sub-item {subitem_id} not found")
+
+
+def test_manual_assignment_score_propagates_to_rubric_and_ipk(
+    client: TestClient,
+) -> None:
+    create_res = client.post(
+        "/api/courses",
+        json={
+            "code": "CSGE601020",
+            "name": "Dasar-Dasar Pemrograman 1",
+            "semester": 1,
+            "semesterLabel": "Gasal 2026/2027",
+            "isCurrentSemester": True,
+            "credits": 4,
+            "rubric": {
+                "templateKey": "custom",
+                "maxScoreCap": 100,
+                "gradeMode": "projected",
+                "components": [
+                    {
+                        "id": "k1",
+                        "name": "Kuis",
+                        "category": "kuis",
+                        "weight": 100,
+                        "frequencyNote": "4x",
+                        "score": None,
+                        "items": [
+                            {
+                                "id": "q1",
+                                "name": "Kuis 1",
+                                "score": None,
+                                "lmsGradeItemId": None,
+                            }
+                        ],
+                    }
+                ],
+            },
+        },
+    )
+    assert create_res.status_code == 201
+    course_id = create_res.json()["course"]["id"]
+
+    # Create a manual assignment whose title matches the planned slot q1:
+    # 18/20 = 90% must flow into the rubric sub-item and the course grade.
+    a_res = client.post(
+        "/api/assignments",
+        json={
+            "courseId": course_id,
+            "courseName": "Dasar-Dasar Pemrograman 1",
+            "title": "Kuis 1",
+            "score": 18,
+            "maxScore": 20,
+        },
+    )
+    assert a_res.status_code == 201
+    assignment = a_res.json()["assignment"]
+    assignment_id = assignment["id"]
+    assert assignment["score"] == 18
+    assert assignment["maxScore"] == 20
+
+    course = _fetch_course_by_id(client, course_id)
+    subitem = _rubric_subitem(course, "q1")
+    assert subitem["score"] == 90
+    assert subitem["lmsGradeItemId"] == f"manual:{assignment_id}"
+    assert course["numericScore"] == 90
+    assert course["letterGrade"] == "A"
+    assert course["gradePoint"] == 4.0
+
+    synthetic = [
+        item
+        for item in course["lmsGradeItems"]
+        if item["id"] == f"manual:{assignment_id}"
+    ]
+    assert len(synthetic) == 1
+    assert synthetic[0]["score"] == 18
+    assert synthetic[0]["maxScore"] == 20
+    assert synthetic[0]["percentage"] == 90
+    assert synthetic[0]["itemModule"] == "quiz"
+
+    # The live list DTO resolves the score from the synthetic grade item.
+    listed = client.get("/api/assignments").json()["assignments"]
+    live = next(a for a in listed if a["id"] == assignment_id)
+    assert live["score"] == 18
+    assert live["maxScore"] == 20
+
+    # Score-only PATCH keeps maxScore and recomputes the course grade:
+    # 10/20 = 50% -> numeric 50, letter D.
+    patch_res = client.patch(
+        f"/api/assignments/{assignment_id}", json={"score": 10}
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["assignment"]["score"] == 10
+    assert patch_res.json()["assignment"]["maxScore"] == 20
+
+    course = _fetch_course_by_id(client, course_id)
+    assert _rubric_subitem(course, "q1")["score"] == 50
+    assert course["numericScore"] == 50
+    assert course["letterGrade"] == "D"
+
+    # Explicit null clears the score: the planned slot stays but is
+    # unlinked/unscored, the synthetic grade item is gone, grade resets.
+    clear_res = client.patch(
+        f"/api/assignments/{assignment_id}", json={"score": None}
+    )
+    assert clear_res.status_code == 200
+    assert clear_res.json()["assignment"]["score"] is None
+
+    course = _fetch_course_by_id(client, course_id)
+    subitem = _rubric_subitem(course, "q1")
+    assert subitem["score"] is None
+    assert subitem["lmsGradeItemId"] is None
+    assert course["numericScore"] is None
+    assert course["letterGrade"] is None
+    assert all(
+        item["id"] != f"manual:{assignment_id}"
+        for item in course["lmsGradeItems"]
+    )
+
+    # Re-adding a score relinks the planned slot, then deleting the
+    # assignment removes every trace of the synthetic link.
+    readd_res = client.patch(
+        f"/api/assignments/{assignment_id}", json={"score": 18}
+    )
+    assert readd_res.status_code == 200
+    course = _fetch_course_by_id(client, course_id)
+    assert _rubric_subitem(course, "q1")["score"] == 90
+    assert _rubric_subitem(course, "q1")["lmsGradeItemId"] == (
+        f"manual:{assignment_id}"
+    )
+
+    assert client.delete(f"/api/assignments/{assignment_id}").status_code == 200
+    course = _fetch_course_by_id(client, course_id)
+    subitem = _rubric_subitem(course, "q1")
+    assert subitem["score"] is None
+    assert subitem["lmsGradeItemId"] is None
+    assert course["numericScore"] is None
+    assert course["letterGrade"] is None
+    assert all(
+        item["id"] != f"manual:{assignment_id}"
+        for item in course["lmsGradeItems"]
+    )
+
+
+def test_manual_assignment_score_respects_manual_course_grade(
+    client: TestClient,
+) -> None:
+    # Rubric-less manual course graded by an explicit letter only.
+    create_res = client.post(
+        "/api/courses",
+        json={
+            "code": "UIGE600003",
+            "name": "Bahasa Inggris Akademik",
+            "semester": 1,
+            "isCurrentSemester": True,
+            "credits": 2,
+            "letterGrade": "B+",
+        },
+    )
+    assert create_res.status_code == 201
+    course = create_res.json()["course"]
+    course_id = course["id"]
+    assert course["letterGrade"] == "B+"
+    assert course["gradePoint"] == 3.3
+    assert course["rubric"] is None
+
+    # Score without maxScore defaults the stored max to 100. The course
+    # grade must stay untouched (manual mode), while the synthetic grade
+    # item is still stored as the display source.
+    a_res = client.post(
+        "/api/assignments",
+        json={
+            "courseId": course_id,
+            "courseName": "Bahasa Inggris Akademik",
+            "title": "Tugas Mandiri 1",
+            "score": 80,
+        },
+    )
+    assert a_res.status_code == 201
+    assignment = a_res.json()["assignment"]
+    assert assignment["score"] == 80
+    assert assignment["maxScore"] == 100
+
+    course = _fetch_course_by_id(client, course_id)
+    assert course["letterGrade"] == "B+"
+    assert course["gradePoint"] == 3.3
+    assert course["numericScore"] is None
+    assert course["rubric"] is None
+    synthetic = [
+        item
+        for item in course["lmsGradeItems"]
+        if item["id"] == f"manual:{assignment['id']}"
+    ]
+    assert len(synthetic) == 1
+    assert synthetic[0]["score"] == 80
+    assert synthetic[0]["maxScore"] == 100
+    assert synthetic[0]["percentage"] == 80
+
+
+def test_lms_assignment_ignores_payload_score(client: TestClient) -> None:
+    c_res = client.post(
+        "/api/courses",
+        json={"code": "CSCM601150", "name": "Kalkulus 1", "credits": 3},
+    )
+    assert c_res.status_code == 201
+    course_id = c_res.json()["course"]["id"]
+
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO assignments (
+                id, course_id, course_name, title, due_at, status, source,
+                lms_assignment_id, lms_url, score, max_score, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'lms', ?, NULL, ?, ?, ?)
+            """,
+            (
+                "a-lms-score-1",
+                course_id,
+                "Kalkulus 1",
+                "Kuis 1",
+                None,
+                "done",
+                "quiz-101",
+                7.0,
+                10.0,
+                int(time.time() * 1000),
+            ),
+        )
+
+    # A score in the payload is ignored for LMS rows: the SCELE mirror
+    # (7.0/10.0) is kept as-is and nothing errors.
+    patch_res = client.patch(
+        "/api/assignments/a-lms-score-1",
+        json={"score": 99, "maxScore": 100},
+    )
+    assert patch_res.status_code == 200
+    patched = patch_res.json()["assignment"]
+    assert patched["score"] == 7.0
+    assert patched["maxScore"] == 10.0
+
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT score, max_score FROM assignments WHERE id = 'a-lms-score-1'"
+        ).fetchone()
+    assert row["score"] == 7.0
+    assert row["max_score"] == 10.0
+
+
+def test_manual_assignment_zero_score_is_graded_not_waiting(
+    client: TestClient,
+) -> None:
+    """score=0 is a real grade (E, counts as graded) — distinct from null (waiting)."""
+    create_res = client.post(
+        "/api/courses",
+        json={
+            "code": "CSGE601020",
+            "name": "Dasar-Dasar Pemrograman 1",
+            "semester": 1,
+            "credits": 4,
+            "rubric": {
+                "templateKey": "custom",
+                "maxScoreCap": 100,
+                "gradeMode": "projected",
+                "components": [
+                    {
+                        "id": "k1",
+                        "name": "Kuis",
+                        "category": "kuis",
+                        "weight": 100,
+                        "frequencyNote": "4x",
+                        "score": None,
+                        "items": [
+                            {
+                                "id": "q1",
+                                "name": "Kuis 1",
+                                "score": None,
+                                "lmsGradeItemId": None,
+                            }
+                        ],
+                    }
+                ],
+            },
+        },
+    )
+    assert create_res.status_code == 201
+    course_id = create_res.json()["course"]["id"]
+
+    # Before any score: waiting state (null everywhere, no grade yet).
+    before = _fetch_course_by_id(client, course_id)
+    assert _rubric_subitem(before, "q1")["score"] is None
+    assert before["numericScore"] is None
+    assert before["letterGrade"] is None
+
+    # score=0/maxScore=100 is GRADED: DTO keeps 0.0, sub-item becomes 0,
+    # and the course resolves to numeric 0 / letter E (not "waiting").
+    a_res = client.post(
+        "/api/assignments",
+        json={
+            "courseId": course_id,
+            "courseName": "Dasar-Dasar Pemrograman 1",
+            "title": "Kuis 1",
+            "status": "done",
+            "score": 0,
+            "maxScore": 100,
+        },
+    )
+    assert a_res.status_code == 201
+    assert a_res.json()["assignment"]["score"] == 0
+
+    after_zero = _fetch_course_by_id(client, course_id)
+    assert _rubric_subitem(after_zero, "q1")["score"] == 0
+    assert after_zero["numericScore"] == 0
+    assert after_zero["letterGrade"] == "E"
+    assert after_zero["gradePoint"] == 0.0
+
+    # Clearing back to null returns to the waiting state (no grade).
+    assignment_id = a_res.json()["assignment"]["id"]
+    patch_res = client.patch(
+        f"/api/assignments/{assignment_id}", json={"score": None}
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["assignment"]["score"] is None
+    after_clear = _fetch_course_by_id(client, course_id)
+    assert _rubric_subitem(after_clear, "q1")["score"] is None
+    assert after_clear["numericScore"] is None
+    assert after_clear["letterGrade"] is None

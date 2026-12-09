@@ -24,6 +24,7 @@ export interface TaskRowProps {
   isStatusPending: boolean;
   isDeletePending: boolean;
   headingLevel?: "h2" | "h3";
+  onScoreClick?: () => void;
   onToggleDone: () => void;
   onStatusChange: (next: "todo" | "in_progress" | "done") => void;
   onDelete: () => void;
@@ -88,6 +89,7 @@ export function TaskRow({
   isStatusPending,
   isDeletePending,
   headingLevel = "h2",
+  onScoreClick,
   onToggleDone,
   onStatusChange,
   onDelete,
@@ -95,11 +97,13 @@ export function TaskRow({
   const selectId = useId();
   const TitleTag = headingLevel;
   const isDone = status === "done";
-  const isMutedTitle = isDone && !scoreValue && !isGradebook;
+  const isMutedTitle = isDone && scoreValue === null && !isGradebook;
   const isAwaitingBadge =
     statusBadgeText === "Menunggu nilai" ||
     statusBadgeText === "Dikumpulkan" ||
     Boolean(statusBadgeText?.startsWith("Dikumpulkan"));
+  const showInputNilai =
+    scoreValue === null && Boolean(onScoreClick) && !isGradebook;
 
   return (
     <article
@@ -229,39 +233,82 @@ export function TaskRow({
         <div
           className={cn(
             "min-w-[82px] text-right tabular-nums",
-            !scoreValue && !statusBadgeText && "hidden sm:block"
+            scoreValue === null &&
+            !statusBadgeText &&
+            !showInputNilai &&
+            "hidden sm:block"
           )}
         >
-          {scoreValue ? (
-            <span className="inline-flex items-baseline justify-end gap-0.5">
-              <span
-                className={cn(
-                  "text-[14px] font-bold tracking-[-0.01em]",
-                  (scorePct ?? 100) >= 80
-                    ? "text-[var(--success)]"
-                    : (scorePct ?? 100) >= 60
-                      ? "text-[var(--text)]"
-                      : "text-[var(--danger)]"
-                )}
+          {scoreValue !== null ? (
+            onScoreClick ? (
+              <button
+                type="button"
+                onClick={onScoreClick}
+                title="Lihat di Nilai & IPK"
+                className="inline-flex cursor-pointer items-baseline justify-end gap-0.5 underline-offset-2 hover:underline"
               >
-                {scoreValue}
+                <span
+                  className={cn(
+                    "text-[14px] font-bold tracking-[-0.01em]",
+                    (scorePct ?? 100) >= 80
+                      ? "text-[var(--success)]"
+                      : (scorePct ?? 100) >= 60
+                        ? "text-[var(--text)]"
+                        : "text-[var(--danger)]"
+                  )}
+                >
+                  {scoreValue}
+                </span>
+                <span className="text-[12px] font-medium text-[var(--text-muted)]">
+                  /{scoreMax ?? "100"}
+                </span>
+              </button>
+            ) : (
+              <span className="inline-flex items-baseline justify-end gap-0.5">
+                <span
+                  className={cn(
+                    "text-[14px] font-bold tracking-[-0.01em]",
+                    (scorePct ?? 100) >= 80
+                      ? "text-[var(--success)]"
+                      : (scorePct ?? 100) >= 60
+                        ? "text-[var(--text)]"
+                        : "text-[var(--danger)]"
+                  )}
+                >
+                  {scoreValue}
+                </span>
+                <span className="text-[12px] font-medium text-[var(--text-muted)]">
+                  /{scoreMax ?? "100"}
+                </span>
               </span>
-              <span className="text-[12px] font-medium text-[var(--text-muted)]">
-                /{scoreMax ?? "100"}
-              </span>
-            </span>
-          ) : statusBadgeText ? (
-            <span
-              className={cn(
-                "text-[12px] font-medium",
-                isAwaitingBadge
-                  ? "text-[var(--brand-tertiary)]"
-                  : "text-[var(--text-muted)]"
-              )}
-            >
-              {statusBadgeText}
-            </span>
-          ) : null}
+            )
+          ) : (
+            <div className="flex flex-col items-end gap-1">
+              {statusBadgeText ? (
+                <span
+                  className={cn(
+                    "text-[12px] font-medium",
+                    isAwaitingBadge
+                      ? "text-[var(--brand-tertiary)]"
+                      : "text-[var(--text-muted)]"
+                  )}
+                >
+                  {statusBadgeText}
+                </span>
+              ) : null}
+
+              {showInputNilai ? (
+                <button
+                  type="button"
+                  onClick={onScoreClick}
+                  title="Input nilai di Nilai & IPK"
+                  className="inline-flex min-h-[28px] cursor-pointer items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-muted)]/60 px-2.5 py-1 text-[11.5px] font-medium text-[var(--brand-primary)] transition-colors duration-150 hover:border-[var(--brand-primary)]/50 hover:bg-[var(--surface-muted)] motion-reduce:transition-none"
+                >
+                  Input nilai
+                </button>
+              ) : null}
+            </div>
+          )}
         </div>
 
         {isGradebook ? (

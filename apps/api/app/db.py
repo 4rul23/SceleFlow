@@ -44,6 +44,8 @@ _CREATE_TABLE_STATEMENTS: tuple[str, ...] = (
         source TEXT NOT NULL DEFAULT 'manual',
         lms_assignment_id TEXT,
         lms_url TEXT,
+        score REAL,
+        max_score REAL,
         updated_at INTEGER NOT NULL
     )""",
     """CREATE TABLE IF NOT EXISTS lms_connections (
@@ -127,6 +129,8 @@ _TABLE_COLUMN_MIGRATIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = 
             ("source", "TEXT NOT NULL DEFAULT 'manual'"),
             ("lms_assignment_id", "TEXT"),
             ("lms_url", "TEXT"),
+            ("score", "REAL"),
+            ("max_score", "REAL"),
             ("updated_at", "INTEGER NOT NULL DEFAULT 0"),
         ),
     ),

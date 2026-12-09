@@ -48,6 +48,7 @@ type CoursesViewMode = "inspector" | "table";
 const CREDIT_OPTIONS = [1, 2, 3, 4, 5, 6] as const;
 const SEMESTER_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 const GPA_SEMESTER_STORAGE_KEY = "sceleflow-gpa-semester-v1";
+const GPA_FOCUS_COURSE_STORAGE_KEY = "gpa-focus-course-id";
 const GPA_COURSES_QUERY_KEY = [
   "courses",
   "all",
@@ -246,6 +247,7 @@ function GpaPage() {
     Record<string, string | null>
   >({});
 
+  const gpaFocusConsumedRef = useRef(false);
   const rubricTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map()
   );
@@ -700,6 +702,45 @@ function GpaPage() {
     setCachedSemesterPref(nextScope);
     writeCachedGpaSemester(nextScope);
   }
+
+  // Direct connection from Tugas: a graded task's score hands off the
+  // course id via sessionStorage ("gpa-focus-course-id"). Consume it
+  // once courses are available (preview demo ids and local ids alike —
+  // `courses` already resolves to the active mode's pool above).
+  useEffect(() => {
+    if (gpaFocusConsumedRef.current) return;
+    if (courses.length === 0) return;
+
+    let focusCourseId: string | null = null;
+    try {
+      focusCourseId = window.sessionStorage.getItem(
+        GPA_FOCUS_COURSE_STORAGE_KEY
+      );
+    } catch {
+      return;
+    }
+    if (!focusCourseId) return;
+
+    gpaFocusConsumedRef.current = true;
+    try {
+      window.sessionStorage.removeItem(GPA_FOCUS_COURSE_STORAGE_KEY);
+    } catch {
+      // Storage may be unavailable — focus already captured.
+    }
+
+    const course = courses.find((c) => c.id === focusCourseId);
+    if (!course) return;
+
+    if (
+      selectedScope !== "all" &&
+      Number(selectedScope) !== course.semester
+    ) {
+      setCachedSemesterPref(String(course.semester));
+      writeCachedGpaSemester(String(course.semester));
+    }
+    setSelectedCourseId(course.id);
+    setViewMode("inspector");
+  }, [courses, selectedScope]);
 
   function openComposerForSemester(targetSemester?: number) {
     const fallbackSem =

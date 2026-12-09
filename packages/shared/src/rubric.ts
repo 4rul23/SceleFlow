@@ -1054,6 +1054,18 @@ export interface TargetGradeRequirement {
   requiredAvg: number | null;
 }
 
+export interface TargetComponentRequirement {
+  letter: "A" | "A-" | "B+" | "B";
+  targetMin: number;
+  componentId: string;
+  componentName: string;
+  category: string;
+  remainingWeight: number;
+  assumedOthersAvg: number | null;
+  requiredScore: number | null;
+  status: "secured" | "reachable" | "unreachable";
+}
+
 export interface CourseRubricEvaluation {
   totalWeight: number;
   gradedWeight: number;
@@ -1065,6 +1077,7 @@ export interface CourseRubricEvaluation {
   letterGrade: LetterGrade | null;
   gradePoint: number | null;
   requiredRemainingFor: TargetGradeRequirement[];
+  requiredPerComponent: TargetComponentRequirement[];
 }
 
 const TARGET_GRADE_THRESHOLDS: ReadonlyArray<{
@@ -1087,6 +1100,12 @@ export function evaluateCourseRubric(
   let totalWeight = 0;
   let gradedWeight = 0;
   let rawAccumulated = 0;
+  const remainingComponents: Array<{
+    componentId: string;
+    componentName: string;
+    category: string;
+    remainingWeight: number;
+  }> = [];
 
   for (const component of rubric.components) {
     const weight = Number.isFinite(component.weight)
@@ -1095,6 +1114,17 @@ export function evaluateCourseRubric(
     totalWeight += weight;
 
     const compEval = getComponentEffectiveEvaluation(component);
+    const remainingWeight = Number(
+      (weight - compEval.gradedWeight).toFixed(2)
+    );
+    if (remainingWeight > 0) {
+      remainingComponents.push({
+        componentId: component.id,
+        componentName: component.name,
+        category: component.category,
+        remainingWeight,
+      });
+    }
     if (compEval.hasSubItems) {
       if (compEval.gradedCount > 0) {
         const subItems = component.items ?? [];
@@ -1177,6 +1207,63 @@ export function evaluateCourseRubric(
       };
     });
 
+  // Per-component required scores, using the ROUNDED accumulated /
+  // graded / ungraded weights so the result matches the displayed
+  // numbers and the Python mirror exactly. Assumes every other
+  // remaining component scores at the current graded average; when
+  // nothing is graded yet, falls back to the pooled average needed
+  // for the target (self-consistent: every component then needs it).
+  const requiredPerComponent: TargetComponentRequirement[] = [];
+  if (ungradedWeight > 0) {
+    const raw = roundedRawAccumulated;
+    const othersAvg =
+      roundedGradedWeight > 0
+        ? (raw / roundedGradedWeight) * 100
+        : null;
+    const assumedOthersAvg =
+      othersAvg !== null ? Number(othersAvg.toFixed(1)) : null;
+    for (const { letter, targetMin } of TARGET_GRADE_THRESHOLDS) {
+      const pooled = ((targetMin - raw) / ungradedWeight) * 100;
+      const effectiveOthers = othersAvg !== null ? othersAvg : pooled;
+      for (const remaining of remainingComponents) {
+        const remainingW = remaining.remainingWeight;
+        let status: TargetComponentRequirement["status"];
+        let requiredScore: number | null;
+        if (raw >= targetMin) {
+          status = "secured";
+          requiredScore = 0;
+        } else {
+          const x =
+            ((targetMin - raw) -
+              (effectiveOthers * (ungradedWeight - remainingW)) / 100) *
+            100 /
+            remainingW;
+          if (x <= 0) {
+            status = "secured";
+            requiredScore = 0;
+          } else if (x <= 100) {
+            status = "reachable";
+            requiredScore = Number(Math.max(0, x).toFixed(1));
+          } else {
+            status = "unreachable";
+            requiredScore = null;
+          }
+        }
+        requiredPerComponent.push({
+          letter,
+          targetMin,
+          componentId: remaining.componentId,
+          componentName: remaining.componentName,
+          category: remaining.category,
+          remainingWeight: remainingW,
+          assumedOthersAvg,
+          requiredScore,
+          status,
+        });
+      }
+    }
+  }
+
   return {
     totalWeight: roundedTotalWeight,
     gradedWeight: roundedGradedWeight,
@@ -1188,5 +1275,6 @@ export function evaluateCourseRubric(
     letterGrade: resolvedGrade.letterGrade,
     gradePoint: resolvedGrade.gradePoint,
     requiredRemainingFor,
+    requiredPerComponent,
   };
 }

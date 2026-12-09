@@ -97,6 +97,10 @@ export const assignmentSchema = z.object({
   source: dataSourceSchema,
   lmsAssignmentId: z.string().nullable(),
   lmsUrl: z.string().nullable(),
+  // Read-only mirror of the matched SCELE grade item (same source that
+  // feeds the course rubric/IPK) — never an independent input.
+  score: z.number().nullable().default(null),
+  maxScore: z.number().nullable().default(null),
   updatedAt: z.number().int(),
 });
 
@@ -108,6 +112,10 @@ const assignmentBaseFields = {
   title: z.string().trim().min(1, "Judul tugas wajib diisi").max(200),
   dueAt: z.string().trim().nullable(),
   status: assignmentStatusSchema,
+  // Manual assignments only: entered score (mirror-synced to the course
+  // rubric/IPK by the backend). Ignored for LMS-synced assignments.
+  score: z.coerce.number().min(0).nullable(),
+  maxScore: z.coerce.number().positive().nullable(),
 };
 
 export const createAssignmentSchema = z.object({
@@ -116,6 +124,8 @@ export const createAssignmentSchema = z.object({
   title: assignmentBaseFields.title,
   dueAt: assignmentBaseFields.dueAt.optional().default(null),
   status: assignmentBaseFields.status.optional().default("todo"),
+  score: assignmentBaseFields.score.optional().default(null),
+  maxScore: assignmentBaseFields.maxScore.optional().default(null),
 });
 
 export type CreateAssignmentInput = z.input<typeof createAssignmentSchema>;
@@ -126,6 +136,8 @@ export const updateAssignmentSchema = z.object({
   title: assignmentBaseFields.title.optional(),
   dueAt: assignmentBaseFields.dueAt.optional(),
   status: assignmentBaseFields.status.optional(),
+  score: assignmentBaseFields.score.optional(),
+  maxScore: assignmentBaseFields.maxScore.optional(),
 });
 
 export type UpdateAssignmentInput = z.input<typeof updateAssignmentSchema>;

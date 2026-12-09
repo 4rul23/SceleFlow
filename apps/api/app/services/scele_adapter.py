@@ -520,6 +520,94 @@ def normalize_event_key(raw: str | None) -> str:
     ).strip()
 
 
+def normalize_task_title_key(raw: str | None) -> str:
+    """Mirror ``normalizeTaskTitleKey`` in apps/web/src/routes/assignments.tsx.
+
+    Lowercase, strip a trailing " is due" / " closes" / " opens", replace
+    every run of characters that are not unicode letters/digits/whitespace
+    with a space, collapse whitespace, and trim.
+    """
+    if not raw:
+        return ""
+    lowered = decode_html_entities(str(raw)).lower()
+    lowered = re.sub(r"\s+(?:is\s+due|closes|opens)\s*$", "", lowered)
+    # ``\w`` (unicode) keeps letters/digits; the ``|_`` alternative also
+    # drops underscores, matching TS ``[^\p{L}\p{N}\s]+``.
+    lowered = re.sub(r"(?:[^\w\s]|_)+", " ", lowered)
+    return re.sub(r"\s+", " ", lowered).strip()
+
+
+def _is_course_total_grade_item(item: Mapping[str, Any]) -> bool:
+    """True for aggregate "Course total" grade items (never an assignment)."""
+    name = item.get("name")
+    return bool(name) and normalize_task_title_key(str(name)) == "course total"
+
+
+def find_matching_grade_item(
+    lms_assignment_id: Any,
+    title: Any,
+    grade_items: Any,
+) -> Mapping[str, Any] | None:
+    """Find the SCELE grade item mirroring an assignment (single matcher).
+
+    Used in the adapter when assembling synced assignments and in
+    ``sync_service`` at persist time. ``grade_items`` must already be scoped
+    to the assignment's own course. Rules, in order:
+
+    1. ID match: for ``gradequiz-<id>`` the grade item id equal to the
+       suffix, otherwise a grade item id exactly equal to
+       ``lms_assignment_id``.
+    2. Normalized-title match (``normalize_task_title_key``), preferring a
+       graded item (``score is not None``) when duplicate keys exist.
+
+    "Course total" items are skipped defensively (the extractor already
+    drops ``itemtype`` course/category items). Returned ``score`` /
+    ``maxScore`` are the raw graderaw/grademax values stored on the grade
+    item dicts -- never converted to a percentage.
+    """
+    if not isinstance(grade_items, (list, tuple)):
+        return None
+    items = [
+        item
+        for item in grade_items
+        if isinstance(item, Mapping) and not _is_course_total_grade_item(item)
+    ]
+    if not items:
+        return None
+
+    assignment_id = str(lms_assignment_id).strip() if lms_assignment_id else ""
+    candidate_ids: list[str] = []
+    if assignment_id.startswith("gradequiz-"):
+        suffix = assignment_id[len("gradequiz-") :].strip()
+        if suffix:
+            candidate_ids.append(suffix)
+    if assignment_id:
+        candidate_ids.append(assignment_id)
+    for candidate_id in candidate_ids:
+        for item in items:
+            item_id = item.get("id")
+            if item_id is not None and str(item_id) == candidate_id:
+                return item
+
+    title_key = normalize_task_title_key(
+        str(title) if isinstance(title, str) else None
+    )
+    if not title_key:
+        return None
+    matched: Mapping[str, Any] | None = None
+    for item in items:
+        item_name = item.get("name")
+        if normalize_task_title_key(
+            item_name if isinstance(item_name, str) else None
+        ) != title_key:
+            continue
+        if matched is None or (
+            matched.get("score") is None and item.get("score") is not None
+        ):
+            matched = item
+    return matched
+
+
 def clean_course_name(course: Mapping[str, Any]) -> str:
     """Strip class-track tags and academic term suffixes from a Moodle course name."""
     raw_source = (
@@ -1600,37 +1688,48 @@ class SceleAdapter:
                     *(_fetch_grades(cid) for cid in active_course_ids)
                 )
 
-            # Upgrade completion status from gradebook and backfill missing quiz items
-            grade_items_by_course_and_key: dict[
-                str, dict[str, dict[str, Any]]
-            ] = {}
-            for course_id, grade_data in grade_data_by_course_id.items():
-                by_name: dict[str, dict[str, Any]] = {}
-                for item in grade_data["gradeItems"]:
-                    norm_name = normalize_event_key(item["name"])
-                    if not norm_name:
-                        continue
-                    existing = by_name.get(norm_name)
-                    if existing is None or (
-                        existing["score"] is None and item["score"] is not None
-                    ):
-                        by_name[norm_name] = item
-                grade_items_by_course_and_key[str(course_id)] = by_name
+            # Mirror each assignment's score from its matched grade item
+            # (ID first, then normalized title within the same course),
+            # upgrade completion status from the gradebook, and backfill
+            # missing quiz items below.
+            grade_items_by_lms_course_id: dict[str, list[dict[str, Any]]] = {
+                str(course_id): list(grade_data["gradeItems"])
+                for course_id, grade_data in grade_data_by_course_id.items()
+            }
 
             represented_keys: set[str] = set()
             for record in assignment_records.values():
+                matched_grade_item = find_matching_grade_item(
+                    record["lmsAssignmentId"],
+                    record["title"],
+                    grade_items_by_lms_course_id.get(
+                        str(record["lmsCourseId"]), []
+                    )
+                    if record["lmsCourseId"]
+                    else [],
+                )
+                record["score"] = (
+                    matched_grade_item.get("score")
+                    if matched_grade_item is not None
+                    else None
+                )
+                record["maxScore"] = (
+                    matched_grade_item.get("maxScore")
+                    if matched_grade_item is not None
+                    else None
+                )
+                if (
+                    matched_grade_item is not None
+                    and matched_grade_item.get("score") is not None
+                ):
+                    record["status"] = "done"
+
                 if not record["lmsCourseId"]:
                     continue
                 norm_title = normalize_event_key(record["title"])
                 if not norm_title:
                     continue
                 represented_keys.add(f"{record['lmsCourseId']}::{norm_title}")
-
-                matched_grade = grade_items_by_course_and_key.get(
-                    record["lmsCourseId"], {}
-                ).get(norm_title)
-                if matched_grade and matched_grade["score"] is not None:
-                    record["status"] = "done"
 
             for course_id, grade_data in grade_data_by_course_id.items():
                 course_id_str = str(course_id)
@@ -1660,6 +1759,14 @@ class SceleAdapter:
                     if lms_assignment_id in assignment_records:
                         continue
 
+                    matched_grade_item = (
+                        find_matching_grade_item(
+                            lms_assignment_id,
+                            item["name"],
+                            grade_data["gradeItems"],
+                        )
+                        or item
+                    )
                     assignment_records[lms_assignment_id] = {
                         "lmsAssignmentId": lms_assignment_id,
                         "lmsCourseId": course_id_str,
@@ -1672,6 +1779,8 @@ class SceleAdapter:
                             "done" if item["score"] is not None else "todo"
                         ),
                         "lmsUrl": None,
+                        "score": matched_grade_item.get("score"),
+                        "maxScore": matched_grade_item.get("maxScore"),
                     }
                     represented_keys.add(key)
 

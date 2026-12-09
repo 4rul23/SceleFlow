@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import math
 import sqlite3
 import time
 import uuid
@@ -78,6 +80,117 @@ def _to_course_dto(row: sqlite3.Row) -> dict[str, Any]:
         "rubric": rubric,
         "lmsGradeItems": lms_grade_items,
     }
+
+
+def _parse_lms_grade_items_json(
+    raw: str | None,
+) -> list[dict[str, Any]] | None:
+    """Parse + validate stored grade items; ``None`` when malformed.
+
+    Returning ``None`` (instead of ``[]``) lets callers keep the stored
+    JSON untouched rather than clobbering a payload they could not parse.
+    """
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        return [
+            item.model_dump(by_alias=True)
+            for item in validate_lms_grade_items(parsed)
+        ]
+    except Exception:
+        return None
+
+
+def _sync_rubric_scores_to_grade_items(
+    rubric: Any, grade_items: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Write rubric sub-item scores back into their LMS grade items.
+
+    Rubric sub-item scores are percentages (0-100, see
+    ``_extract_lms_pct`` during hydration), while grade items store the
+    raw graderaw/grademax pair. For every sub-item whose
+    ``lmsGradeItemId`` matches a grade item id:
+
+    * ``pct`` is a number -> ``score = round(pct / 100 * maxScore, 2)``
+      when the grade item has a positive ``maxScore``, else the raw
+      score is the percentage itself; ``percentage = pct`` either way.
+    * ``pct is None`` -> core ``score``/``percentage`` become ``None``
+      (rubric cleared the sub-item, so the task is ungraded again).
+
+    ``maxScore`` itself is never changed. Returns a new list; the input
+    is not mutated.
+
+    Limitation: single-item exam components (UTS/UAS) carry their score
+    on ``component.score`` with ``items == []`` and no per-item LMS link,
+    so their edits intentionally do NOT rewrite grade items here. The
+    frontend exam collapse aggregates grade items and a resync would
+    overwrite them anyway; only explicitly linked sub-items sync back.
+    """
+    synced = copy.deepcopy(grade_items)
+    if not synced:
+        return synced
+
+    rubric_dict = (
+        rubric.model_dump(by_alias=True)
+        if hasattr(rubric, "model_dump")
+        else rubric
+    )
+    if not isinstance(rubric_dict, dict):
+        return synced
+
+    for component in rubric_dict.get("components") or []:
+        if not isinstance(component, dict):
+            continue
+        for sub_item in component.get("items") or []:
+            if not isinstance(sub_item, dict):
+                continue
+            linked_id = sub_item.get("lmsGradeItemId")
+            if linked_id is None:
+                linked_id = sub_item.get("lms_grade_item_id")
+            if linked_id is None or str(linked_id).strip() == "":
+                continue
+            linked_id_str = str(linked_id).strip()
+            target = next(
+                (
+                    item
+                    for item in synced
+                    if isinstance(item, dict)
+                    and item.get("id") is not None
+                    and str(item.get("id")) == linked_id_str
+                ),
+                None,
+            )
+            if target is None:
+                continue
+
+            pct = sub_item.get("score")
+            if pct is None:
+                target["score"] = None
+                target["percentage"] = None
+                continue
+            if (
+                isinstance(pct, bool)
+                or not isinstance(pct, (int, float))
+                or not math.isfinite(pct)
+            ):
+                continue
+            pct_value = float(pct)
+            max_score = target.get("maxScore", target.get("max_score"))
+            if (
+                isinstance(max_score, (int, float))
+                and not isinstance(max_score, bool)
+                and math.isfinite(max_score)
+                and max_score > 0
+            ):
+                target["score"] = round(
+                    pct_value / 100.0 * float(max_score), 2
+                )
+            else:
+                target["score"] = pct_value
+            target["percentage"] = pct_value
+
+    return synced
 
 
 @router.get("")
@@ -206,6 +319,14 @@ async def create_course(body: CreateCourseInput, request: Request) -> JSONRespon
         if body.rubric is not None
         else None
     )
+    # Parity with update_course: a fresh course has no synced grade items
+    # yet (CreateCourseInput accepts none), so sync-back is a no-op here
+    # today, but routing through the same helper keeps the flows aligned.
+    initial_grade_items_json = (
+        json.dumps(_sync_rubric_scores_to_grade_items(body.rubric, []))
+        if body.rubric is not None and body.rubric.grade_mode != "manual"
+        else "[]"
+    )
 
     with db_session() as conn:
         conn.execute(
@@ -216,7 +337,7 @@ async def create_course(body: CreateCourseInput, request: Request) -> JSONRespon
                 numeric_score, letter_grade, grade_point,
                 source, lms_course_id, rubric_json,
                 lms_grade_items_json, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', NULL, ?, '[]', ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', NULL, ?, ?, ?)
             """,
             (
                 course_id,
@@ -232,6 +353,7 @@ async def create_course(body: CreateCourseInput, request: Request) -> JSONRespon
                 grade["letterGrade"],
                 grade["gradePoint"],
                 rubric_json,
+                initial_grade_items_json,
                 now,
             ),
         )
@@ -310,6 +432,27 @@ async def update_course(
         else:
             next_rubric_json = json.dumps(body.rubric.model_dump(by_alias=True))
 
+        # Rubric sync-back: sub-item scores are the source of truth for
+        # their linked LMS grade items (one-source rule for tugas <->
+        # Nilai & Simulasi IPK). Manual mode drives the course-level
+        # grade only, so it never rewrites grade items. Malformed stored
+        # JSON keeps the existing payload untouched.
+        next_lms_grade_items_json = existing["lms_grade_items_json"]
+        if (
+            has_rubric_update
+            and body.rubric is not None
+            and body.rubric.grade_mode != "manual"
+        ):
+            parsed_grade_items = _parse_lms_grade_items_json(
+                existing["lms_grade_items_json"]
+            )
+            if parsed_grade_items is not None:
+                next_lms_grade_items_json = json.dumps(
+                    _sync_rubric_scores_to_grade_items(
+                        body.rubric, parsed_grade_items
+                    )
+                )
+
         next_code = body.code if body.code is not None else existing["code"]
         next_name = body.name if body.name is not None else existing["name"]
         next_semester = (
@@ -349,6 +492,7 @@ async def update_course(
                 letter_grade = ?,
                 grade_point = ?,
                 rubric_json = ?,
+                lms_grade_items_json = ?,
                 updated_at = ?
             WHERE id = ?
             """,
@@ -364,6 +508,7 @@ async def update_course(
                 grade["letterGrade"],
                 grade["gradePoint"],
                 next_rubric_json,
+                next_lms_grade_items_json,
                 now,
                 course_id,
             ),
