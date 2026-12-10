@@ -24,10 +24,7 @@
 
 <br />
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/preview-overview-dark.png" />
-  <img src="docs/assets/preview-overview.png" alt="Ringkasan SceleFlow — dashboard mahasiswa S1 Ilmu Komputer Fasilkom UI" width="100%" />
-</picture>
+<img src="docs/assets/preview-overview.png" alt="Ringkasan SceleFlow — dashboard mahasiswa S1 Ilmu Komputer Fasilkom UI" width="100%" />
 
 </div>
 
