@@ -87,7 +87,7 @@
         <img src="docs/assets/preview-analytics.png" alt="Statistik Akademik SceleFlow" width="100%" />
       </a>
       <br />
-      <strong>Statistik (<code>/all-time</code>)</strong>: Grafik sebaran nilai, performa per mata kuliah, status tugas, dan komposisi SKS.
+      <strong>Statistik (<code>/all-time</code>)</strong>: Grafik tren IPK per semester (pratinjau Sem 1–4), sebaran nilai, performa per mata kuliah, status tugas, dan komposisi SKS.
     </td>
   </tr>
   <tr>
@@ -103,7 +103,7 @@
         <img src="docs/assets/preview-gpa.png" alt="Nilai, Rubrik BRP & Prediksi IPK SceleFlow" width="100%" />
       </a>
       <br />
-      <strong>Nilai &amp; IPK (<code>/gpa</code>)</strong>: Editor komponen rubrik BRP Fasilkom dan kalkulator target IPK skala 4.00.
+      <strong>Nilai &amp; IPK (<code>/gpa</code>)</strong>: Editor komponen rubrik BRP Fasilkom, prediksi skor minimum per komponen (kuis, tugas, UTS, UAS), dan kalkulator target IPK skala 4.00.
     </td>
   </tr>
 </table>
