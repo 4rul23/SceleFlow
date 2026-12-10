@@ -40,12 +40,13 @@
 
 - **Kanvas DAG 8 Semester Interaktif**: Graf kurikulum layar penuh dengan pan/zoom, tata letak *barycenter* agar garis prasyarat tidak banyak bersilangan, sorotan jalur prasyarat (*upstream* dan *downstream*), serta tombol toggle kolom ke-9 untuk **Matkul Pilihan**.
 - **Data 3 Prodi Fasilkom UI**: Diambil mengacu pada [course.csui.dev](https://course.csui.dev/) untuk **Ilmu Komputer** (32 wajib + 38 pilihan), **Sistem Informasi** (32 wajib + 28 pilihan), dan **Kecerdasan Artifisial** (31 wajib + 15 pilihan).
-- **Aturan Akademik UI & Fasilkom**:
+- **Aturan & guardrail perencanaan**:
   - Syarat lulus prasyarat minimal **C** dengan peringatan risiko kalau nilai **D** atau **E**.
   - Prasyarat lunak (*soft prerequisites*) ditandai dengan garis putus-putus.
-  - Deteksi semester **Gasal/Genap** dari digit ke-8 kode matkul, plus blokir sodok untuk mata kuliah **Semester 6 ke atas**.
+  - Deteksi semester **Gasal/Genap** dari digit ke-8 kode matkul, plus blokir sodok untuk mata kuliah **Semester 6 ke atas**. Keduanya adalah *guardrail perencanaan di dalam aplikasi*, bukan aturan resmi UI — ketentuan resmi tetap mengikuti Peraturan Rektor UI dan persetujuan PA/fakultas.
   - Hitungan batas SKS **Wajib + Sodok <= Jatah SKS** beserta simulasi menunda mata kuliah wajib.
   - Status matkul lulus manual, rencana sodok, dan matkul wajib yang ditunda tersimpan per akun di SQLite lewat `/api/curriculum/plan`.
+  - **EPT khusus Semester 1**: posisinya menggantikan MPK Bahasa Inggris sebagai item khusus mahasiswa baru — statusnya cukup ditandai *sudah/belum selesai* dengan huruf mutu langsung (A, A-, dst., tanpa skor numerik), menyumbang **2 SKS**, dan tidak tampil sebagai mata kuliah reguler di peta kurikulum maupun daftar Nilai & IPK.
 
 ### Sinkronisasi SSO UI & SCELE
 
@@ -55,10 +56,14 @@
 
 - Menggabungkan tugas dari hasil sinkronisasi SCELE dan tugas yang dibuat manual dalam satu halaman.
 - Mendukung filter status (`todo`, `in_progress`, `done`), mata kuliah, serta jenis tugas, dan otomatis diurutkan berdasarkan tenggat terdekat.
+- **Skor tugas manual terhubung ke nilai**: tugas/kuis manual yang tidak ada di SCELE bisa langsung diisi skor (`score`/`maxScore`) saat dibuat, dan skor itu masuk ke sub-item rubrik mata kuliah terkait — nilai course dan IPK ikut berubah, begitu pula sebaliknya (edit rubrik tercermin di tugas tanpa perlu resync).
+- **State nilai selalu jelas**: *belum dinilai* (kosong) dibedakan dari *menunggu nilai* (sudah dikumpulkan) dan dari *sudah dinilai* — termasuk skor **0** yang dihitung sebagai nilai sungguhan (huruf E), bukan "belum ada nilai".
+- Badge skor pada tugas bisa diklik untuk langsung membuka mata kuliah tersebut di inspector Nilai & IPK.
 
 ### Nilai, Rubrik BRP & Prediksi IPK (`/gpa`)
 
 - Mengatur bobot komponen **rubrik BRP Fasilkom** (`kuis`, `tugas`, `kelompok`, `praktikum`, `uts`, `uas`, `partisipasi`, `lainnya`) dalam mode hitung *projected*, *accumulated*, atau *manual*, ditambah kalkulator target IPK skala `4.00`.
+- **Prediksi per komponen**: untuk tiap target huruf (A, A-, B+, B), inspector menampilkan skor minimum yang dibutuhkan di **setiap komponen yang belum selesai** — sisa kuis, tugas/lab/kelompok, UTS, UAS, sampai partisipasi — berdasarkan state nilai saat ini, dengan asumsi komponen sisa lain mengikuti rata-rata nilai yang sudah masuk. Prediksi ini berlaku untuk grade item SCELE maupun tugas manual yang terhubung ke sub-item rubrik; tugas yang tidak terhubung ke mata kuliah/rubrik tidak ikut terhitung.
 
 ### Statistik Akademik (`/all-time`)
 
@@ -121,6 +126,8 @@ flowchart LR
     Api <-->|"Sync Matkul, Tugas & Nilai"| SCELE
 ```
 
+Diagram presentasi arsitektur: [Arsitektur](docs/assets/architecture-diagram.svg) · [Kurikulum & Sodok](docs/assets/curriculum-sodok-diagram.svg) · [Rubrik & GPA](docs/assets/rubric-gpa-diagram.svg)
+
 ### Tech Stack
 
 | Layer | Teknologi | Peran |
@@ -153,7 +160,7 @@ project_ddp/
 │   │   │   ├── db.py             # Koneksi SQLite & migrasi skema otomatis
 │   │   │   ├── main.py           # Entrypoint FastAPI & /api/health
 │   │   │   └── schemas.py        # Model Pydantic v2
-│   │   ├── tests/                # test_api.py (pytest)
+│   │   ├── tests/                # test_api.py + test_rubric_prediction.py (pytest)
 │   │   ├── package.json
 │   │   ├── requirements.txt
 │   │   └── run.py                # Launcher Uvicorn (--reload / port 3001)
@@ -240,7 +247,7 @@ Untuk mencoba aplikasi tanpa login SSO UI asli, pakai akun demo bawaan lewat tom
 - **Username**: `demo.ilkom`
 - **Password**: `demo123`
 
-Akun demo memakai profil mahasiswa **S1 Ilmu Komputer** yang sudah menyelesaikan Semester 1 (6 mata kuliah, 18 SKS, IP `3.73`), lengkap dengan rincian nilai seperti Kuis 1-4, Lab, Keaktifan 5%, UTS/UAS, dan daftar tugas yang berstatus `done`. Data akun demo dipisahkan lewat kolom `owner_id` di SQLite sehingga tidak tercampur dengan data pengguna SSO UI asli.
+Akun demo memakai profil mahasiswa **S1 Ilmu Komputer** yang sudah menyelesaikan Semester 1 (5 mata kuliah + EPT selesai, total 18 SKS, IP `3.73`), lengkap dengan rincian nilai per komponen seperti Kuis, Lab, Tugas, Keaktifan 5%, UTS/UAS, dan 20 tugas berstatus `done` yang sudah berskor. Mode pratinjau tanpa login juga menampilkan data simulasi Sem 1–4 (Sem 1–3 selesai, Sem 4 pasca-UTS). Data akun demo dipisahkan lewat kolom `owner_id` di SQLite sehingga tidak tercampur dengan data pengguna SSO UI asli.
 
 ### Daftar Perintah
 
@@ -251,7 +258,7 @@ Akun demo memakai profil mahasiswa **S1 Ilmu Komputer** yang sudah menyelesaikan
 | `npm run dev:api` | Menjalankan server API FastAPI (`python run.py --reload`) saja |
 | `npm run build` | Membangun bundle produksi frontend (`@ddp/web`) |
 | `npm run typecheck` | Menjalankan pengecekan tipe TypeScript dan kompilasi Python di seluruh workspace |
-| `apps/api/.venv/Scripts/pytest.exe -v` | Menjalankan suite test API backend (`apps/api/tests/test_api.py`) di Windows (atau `apps/api/.venv/bin/pytest -v` di macOS/Linux) |
+| `apps/api/.venv/Scripts/pytest.exe -v` | Menjalankan suite test API backend (`apps/api/tests/`, termasuk prediksi per komponen) di Windows (atau `apps/api/.venv/bin/pytest -v` di macOS/Linux) |
 
 ---
 
@@ -272,7 +279,7 @@ Akun demo memakai profil mahasiswa **S1 Ilmu Komputer** yang sudah menyelesaikan
 | **Courses** | `POST /api/courses/gpa/predict` | Hitung IP semester depan yang dibutuhkan untuk target IPK |
 | **Curriculum** | `GET /api/curriculum/plan` (`?program=ilkom\|si\|ai`) · `PUT /api/curriculum/plan` | Ambil dan simpan rencana kurikulum, matkul lulus manual, sodok, dan tunda per pengguna |
 | **Assignments** | `GET /api/assignments` (`?status=...&courseId=...&type=...`) | Daftar tugas terfilter dan terurut berdasarkan tenggat |
-| **Assignments** | `POST /api/assignments` · `PATCH /api/assignments/{assignment_id}` · `DELETE /api/assignments/{assignment_id}` | Tambah, perbarui status/tenggat, dan hapus tugas |
+| **Assignments** | `POST /api/assignments` · `PATCH /api/assignments/{assignment_id}` · `DELETE /api/assignments/{assignment_id}` | Tambah (termasuk skor manual `score`/`maxScore` yang terhubung ke rubrik), perbarui status/tenggat/skor, dan hapus tugas |
 | **LMS** | `GET /api/lms/status` · `POST /api/lms/sync` | Status koneksi SCELE dan pemicu sinkronisasi manual |
 | **LMS** | `POST /api/lms/scele/login` · `POST /api/lms/scele/token` | Autentikasi SCELE via kredensial atau token |
 | **LMS** | `PATCH /api/lms/settings` · `POST /api/lms/disconnect` | Atur interval auto-sync dan putuskan koneksi LMS |

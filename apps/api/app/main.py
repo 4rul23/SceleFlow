@@ -28,6 +28,14 @@ from app.services.sync_service import (
     stop_auto_sync_scheduler,
 )
 
+# Load repo-root .env (see .env.example) without overriding real env vars.
+try:
+    from dotenv import find_dotenv, load_dotenv
+
+    load_dotenv(find_dotenv(usecwd=False) or None, override=False)
+except ImportError:  # pragma: no cover - dotenv is a declared dependency
+    pass
+
 logger = logging.getLogger(__name__)
 
 

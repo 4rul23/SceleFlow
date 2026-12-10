@@ -54,8 +54,19 @@ def _parse_port(raw: str | None, default: int = 3001) -> int:
     return default
 
 
+def _load_dotenv() -> None:
+    """Load repo-root .env (see .env.example) without overriding real env vars."""
+    try:
+        from dotenv import find_dotenv, load_dotenv
+
+        load_dotenv(find_dotenv(usecwd=False) or None, override=False)
+    except ImportError:  # pragma: no cover - dotenv is a declared dependency
+        pass
+
+
 def main() -> None:
     _maybe_reexec_into_venv()
+    _load_dotenv()
 
     if str(API_DIR) not in sys.path:
         sys.path.insert(0, str(API_DIR))
