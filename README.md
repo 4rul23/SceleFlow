@@ -25,9 +25,8 @@
 <br />
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-curriculum-dark.png" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-curriculum-light.png" />
-  <img src="docs/assets/hero-curriculum-dark.png" alt="SceleFlow Peta Graf Kurikulum Fasilkom UI" width="100%" />
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/preview-overview-dark.png" />
+  <img src="docs/assets/preview-overview.png" alt="Ringkasan SceleFlow — dashboard mahasiswa S1 Ilmu Komputer Fasilkom UI" width="100%" />
 </picture>
 
 </div>
